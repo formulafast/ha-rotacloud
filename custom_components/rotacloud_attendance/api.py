@@ -1,5 +1,7 @@
 """Async server-only API transport. No retries on attendance mutations."""
 import asyncio
+import json
+import re
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -13,11 +15,14 @@ BASE_URL = 'https://api.rotacloud.com/v1'
 
 class ApiError(Exception):
     """Safe exception: no URLs, PINs, tokens or raw response data."""
-    def __init__(self, status: int | None, *, uncertain: bool = False, retry_after: str | None = None, reason: str | None = None):
+    def __init__(self, status: int | None, *, uncertain: bool = False, retry_after: str | None = None, reason: str | None = None, detail: str | None = None, operation: str | None = None):
         self.status = status
         self.uncertain = uncertain
         self.retry_after = retry_after
         self.reason = reason
+        # Redacted UI-only validation detail. Never included in exception text/logs.
+        self.detail = detail
+        self.operation = operation
         super().__init__('RotaCloud request failed' if not uncertain else 'RotaCloud write outcome unknown; reconcile before retrying')
 
 
@@ -71,7 +76,54 @@ class Client:
         async with self._request_lock:
             if time.monotonic() < self._blocked_until:
                 raise ApiError(429)
-            return await self._send(method, path, body=body, params=params)
+            try:
+                return await self._send(method, path, body=body, params=params)
+            except ApiError as exc:
+                exc.operation = self._operation(method, path, body)
+                raise
+
+    @staticmethod
+    def _operation(method, path, body=None):
+        # Fixed labels only; never return paths, IDs, PINs or request contents.
+        if method == 'GET' and re.fullmatch(r'/terminals/[1-9][0-9]*', path):
+            return 'terminal check'
+        if method == 'POST' and path == '/terminals_active':
+            return 'terminal activation'
+        if method == 'POST' and path == '/users_clocked_in':
+            return 'clock in'
+        if re.fullmatch(r'/users_clocked_in/[1-9][0-9]*', path):
+            if method == 'DELETE':
+                return 'clock out'
+            if method == 'POST':
+                return {'start_break': 'start break', 'end_break': 'end break'}.get((body or {}).get('action'))
+        return None
+
+    async def _rejection_detail(self, response):
+        # The API documents a JSON `error` message. Bound size and time, and
+        # ignore all other fields. This is never called for PIN requests.
+        try:
+            try:
+                raw = await asyncio.wait_for(response.content.readexactly(4097), timeout=1)
+            except asyncio.IncompleteReadError as exc:
+                raw = exc.partial
+            if len(raw) > 4096:
+                return None
+            data = json.loads(raw)
+            value = data.get('error') if isinstance(data, dict) else None
+            if isinstance(value, dict):
+                value = value.get('message')
+            if not isinstance(value, str):
+                return None
+            value = value.replace(self._key, '[redacted]')
+            value = re.sub(r'https?://\S+', '[redacted URL]', value, flags=re.I)
+            value = re.sub(r'\bBearer\s+\S+', 'Bearer [redacted]', value, flags=re.I)
+            value = re.sub(r'''\b(pin|password|token|api[_ -]?key|authorization)\b\s*(?:[:=]\s*|\s+)(?:"[^"]*"|'[^']*'|\S+)''', r'\1=[redacted]', value, flags=re.I)
+            value = ' '.join(''.join(c if c.isprintable() else ' ' for c in value).split())
+            return value[:300] or None
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError, AttributeError, RecursionError, OverflowError):
+            # Losing optional diagnostics cannot change a definitive HTTP error
+            # into an uncertain write or cause an automatic retry.
+            return None
 
     async def _send(self, method, path, *, body=None, params=None):
         try:
@@ -92,8 +144,11 @@ class Client:
                                 pass
                     self._blocked_until = time.monotonic() + delay
                 if not 200 <= response.status < 300:
+                    detail = None
+                    if response.status in (400, 404, 409, 422) and self._operation(method, path, body):
+                        detail = await self._rejection_detail(response)
                     raise ApiError(response.status, uncertain=method != 'GET' and response.status >= 500,
-                                   retry_after=response.headers.get('Retry-After'))
+                                   retry_after=response.headers.get('Retry-After'), detail=detail)
                 data = await response.json()
                 self._rate_failures = 0
                 return data, dict(response.headers)

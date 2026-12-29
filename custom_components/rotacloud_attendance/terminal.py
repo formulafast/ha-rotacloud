@@ -1,5 +1,6 @@
 """Offline-testable terminal logic. The transport must authenticate callers."""
 import asyncio
+import logging
 from collections import deque
 from dataclasses import dataclass, replace
 import secrets
@@ -10,7 +11,12 @@ from .model import Attendance
 class TerminalError(Exception):
     pass
 
-def clocking_error(exc):
+_LOGGER = logging.getLogger(__name__)
+
+def clocking_error(exc, phase='clocking'):
+    operation = exc.operation or phase
+    # Deliberately omit staff identifiers, PINs and the remote error text.
+    _LOGGER.warning('RotaCloud rejected %s (HTTP %s)', operation, exc.status or 'unavailable')
     reasons = {
         "terminal_inactive": "The configured RotaCloud terminal is inactive. Enable 'Activate configured terminal for HA' in the integration options, or open that terminal in RotaCloud.",
         "terminal_invalid": "The configured terminal ID does not identify an available RotaCloud terminal. Correct it in the integration options.",
@@ -18,8 +24,15 @@ def clocking_error(exc):
     }
     if exc.reason in reasons:
         return reasons[exc.reason]
-    if exc.status in (400, 404, 422):
-        return "RotaCloud rejected this action (HTTP %s). Check the terminal ID and terminal settings in the integration configuration." % exc.status
+    if exc.status in (400, 404, 409, 422):
+        message = 'RotaCloud rejected %s (HTTP %s).' % (operation, exc.status)
+        if exc.detail:
+            message += ' ' + exc.detail
+        if phase == 'terminal setup':
+            message += ' No attendance action was sent.'
+        elif not exc.detail:
+            message += ' RotaCloud did not provide a usable validation reason.'
+        return message
     if exc.status in (401, 403):
         return "RotaCloud denied clocking permission (HTTP %s). Check the API key and terminal permissions." % exc.status
     if exc.status == 429:
@@ -109,7 +122,7 @@ class Terminal:
             except ApiError as exc:
                 if exc.uncertain:
                     raise TerminalError("Terminal activation could not be confirmed. No attendance action was sent. Check the terminal in RotaCloud before trying again.") from None
-                raise TerminalError(clocking_error(exc)) from None
+                raise TerminalError(clocking_error(exc, 'terminal setup')) from None
             # One read before writing protects against an action taken in RotaCloud since PIN entry.
             current = await self._active(uid)
             if not self.eligible(device,uid):
@@ -156,7 +169,7 @@ class Terminal:
                     except Exception:
                         pass
                     raise TerminalError("Outcome unknown. Check RotaCloud before trying again.") from None
-                raise TerminalError(clocking_error(exc)) from None
+                raise TerminalError(clocking_error(exc, action.replace('_', ' '))) from None
             # Update local state from confirmed response, not an additional full read.
             # The callback must reconcile provisional clock-out data asynchronously and never
             # convert an already confirmed mutation into a retryable UI error.

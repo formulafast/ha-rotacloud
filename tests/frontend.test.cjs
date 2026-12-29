@@ -520,3 +520,21 @@ test('On Leave pills use API category names with generic fallback, multiple type
  await page.evaluate(()=>leave.setConfig({...leave.config,sort_by:'status'}));
  assert.match(await table.locator('tbody tr').first().textContent(),/^Safe text/);
 });
+
+test('terminal displays rejection stage and reason as safe text without success',async t=>{
+ const page=await fixture(t,390);
+ await page.evaluate(()=>{
+  const original=card._hass.callWS;
+  card.hass={...card._hass,callWS:async message=>{
+   if(message.type.endsWith('/act'))throw {code:'terminal_error',message:'RotaCloud rejected terminal activation (HTTP 422). Missing terminal location. No attendance action was sent. <img src=x onerror="window.injected=true">'};
+   return original(message);
+  }};
+ });
+ await pin(page);
+ await page.getByRole('button',{name:'CLOCK IN',exact:true}).click();
+ await page.locator('.err').waitFor();
+ assert.match(await page.locator('.err').textContent(),/terminal activation.*422.*Missing terminal location.*No attendance action was sent/);
+ assert.equal(await page.locator('.err img').count(),0);
+ assert.equal(await page.evaluate(()=>Boolean(window.injected)),false);
+ assert.equal(await page.getByRole('heading',{name:'Clocked in',exact:true}).count(),0);
+});

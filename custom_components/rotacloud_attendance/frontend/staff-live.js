@@ -1,4 +1,4 @@
-import {STATUS,COLUMNS,attendanceColumns,planningColumns,subscribeTick,defaultEntry,integrations,statesFor,stateSignature,joinGroup,refreshData,registerCard,editorFor,matchesStatus,SICKNESS,recordSickness} from './staff-shared.js?v=0.8.1';
+import {STATUS,COLUMNS,attendanceColumns,planningColumns,subscribeTick,defaultEntry,integrations,statesFor,stateSignature,joinGroup,refreshData,registerCard,editorFor,matchesStatus,SICKNESS,recordSickness} from './staff-shared.js?v=0.8.2';
 /* Dashboard: cached HA state. API work happens only via explicit user actions. */
 class FFStaffLive extends HTMLElement {
  constructor(){super();this.attachShadow({mode:'open'});this.filter='all';this.refreshing=false;this.error='';}
