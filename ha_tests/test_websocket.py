@@ -392,3 +392,27 @@ async def test_planning_permission_failure_does_not_hide_attendance(hass, api):
     assert entry.runtime_data.last_update_success
     assert not entry.runtime_data.planning_available
     assert entry.runtime_data.data[1].status in ("here","leaving")
+
+
+@pytest.mark.parametrize('phase', ['terminal activation','clock out'])
+async def test_rejection_stage_and_reason_reach_terminal_without_sensitive_logs(hass, hass_ws_client, hass_read_only_access_token, api, caplog, phase):
+    api['active']=[{'user':1,'in_time':api['now']-600,'shift':7}]
+    entry=await setup(hass)
+    client=await hass_ws_client(hass,access_token=hass_read_only_access_token)
+    person=(await send(client,entry,'identify',password='1234'))['result']
+    method='prepare_terminal' if phase=='terminal activation' else 'clock_out'
+    with patch.object(entry.runtime_data.client,method,new=AsyncMock(side_effect=ApiError(422,operation=phase,detail='Fictional validation reason.'))) as rejected:
+        result=await send(client,entry,'act',token=person['token'],action='clock_out')
+    assert not result['success']
+    assert result['error']['code']=='terminal_error'
+    assert phase+' (HTTP 422)' in result['error']['message']
+    assert 'Fictional validation reason.' in result['error']['message']
+    assert ('No attendance action was sent' in result['error']['message']) == (phase=='terminal activation')
+    rejected.assert_awaited_once()
+    assert not [c for c in api['calls'] if c[0]!='GET']
+    assert entry.runtime_data.data[1].status in ('here','leaving')
+    integration_logs='\n'.join(record.getMessage() for record in caplog.records if record.name.startswith('custom_components.rotacloud_attendance'))
+    assert phase in integration_logs
+    for private in ['1234',person['token'],'Fictional validation reason.']:
+        assert private not in integration_logs
+    assert '1234' not in caplog.text
