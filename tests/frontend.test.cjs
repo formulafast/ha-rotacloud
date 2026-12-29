@@ -488,3 +488,35 @@ test('every Today attendance status opens Sickness options by keyboard or click,
  assert.equal(await table.locator('.status-action').count(),0);
  assert.equal(await page.evaluate(()=>wsCalls.length),0);
 });
+
+test('On Leave pills use API category names with generic fallback, multiple types and safe text',async t=>{
+ const page=await modularFixture(t,390);
+ await page.evaluate(()=>{
+  states['sensor.on_leave'].attributes.rows=[
+   {name:'Holiday staff',times:['All Day'],leave_types:['Holiday']},
+   {name:'Compassionate staff',times:['09:00 – 13:00'],leave_types:['Compassionate']},
+   {name:'Other staff',times:['All Day'],leave_types:['Other']},
+   {name:'Custom staff',times:['All Day'],leave_types:['Custom Venue Leave']},
+   {name:'Missing type',times:['All Day']},
+   {name:'Mixed staff',times:['AM · exact times not provided','PM · exact times not provided'],status:'sickness',leave_types:['Holiday','Sickness','Holiday']},
+   {name:'Safe text',times:['All Day'],leave_types:['<img src=x onerror="window.injected=true">']}
+  ];
+  window.leave=addCard('ff-staff-table',{table_type:'leave',sort_by:'staff'});
+  window.available=addCard('ff-staff-table',{table_type:'availability'});
+ });
+ const table=page.locator('ff-staff-table').first();
+ for(const [staff,labels]of [['Holiday staff',['Holiday']],['Compassionate staff',['Compassionate']],['Other staff',['Other']],['Custom staff',['Custom Venue Leave']],['Missing type',['On Leave']],['Mixed staff',['Holiday','Sickness']]]){
+  const row=table.locator('tbody tr').filter({hasText:staff});
+  assert.deepEqual(await row.locator('.pill').allTextContents(),labels);
+ }
+ const sickness=table.locator('tbody tr').filter({hasText:'Mixed staff'}).locator('.pill.sickness');
+ assert.equal(await sickness.evaluate(x=>getComputedStyle(x).color),'rgb(245, 184, 39)');
+ assert.equal(await sickness.locator('svg').count(),1);
+ assert.equal(await table.locator('tbody img').count(),0);
+ assert.equal(await page.evaluate(()=>Boolean(window.injected)),false);
+ assert.match(await page.locator('ff-staff-table').nth(1).locator('.pill').textContent(),/Available/);
+ assert.equal(await page.evaluate(()=>wsCalls.length),0);
+ if(process.env.FF_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.FF_SCREENSHOT_DIR,'leave-types-mobile.png'),fullPage:true});
+ await page.evaluate(()=>leave.setConfig({...leave.config,sort_by:'status'}));
+ assert.match(await table.locator('tbody tr').first().textContent(),/^Safe text/);
+});

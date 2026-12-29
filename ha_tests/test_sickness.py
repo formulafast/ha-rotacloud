@@ -42,7 +42,7 @@ async def test_any_signed_in_user_can_record_sickness_without_enabling_terminal(
     staff = entry.runtime_data.data[1]
     assert staff.sickness and staff.hide_from_today and staff.status == "sickness"
     assert entry.runtime_data.planning_rows("on_leave") == [
-        {"staff_key": "1", "name": "Alex Example", "times": ["All Day"], "status": "sickness"}]
+        {"staff_key": "1", "name": "Alex Example", "times": ["All Day"], "status": "sickness", "leave_types": ["Sickness"]}]
     await hass.async_block_till_done()
     entity = next(s for s in hass.states.async_all("sensor") if s.attributes.get("rotacloud_kind") == "staff")
     assert entity.attributes["sickness"] and entity.attributes["hide_from_today"]
@@ -160,3 +160,46 @@ async def test_confirmed_leave_survives_planning_failure_and_listener_failure(ha
     assert coordinator.data[1].sickness and coordinator.data[1].hide_from_today
     assert coordinator.planning_rows("on_leave")[0]["status"] == "sickness"
     assert len(writes(api)) == 1
+
+
+async def test_leave_names_reach_rows_and_keep_one_employee_count(hass, api):
+    day = today(hass)
+    api['leave'] = [leave(day, 1), leave(day, 2), leave(day, 4), leave(day, 3), leave(day, 99)]
+    original = api['mock'].side_effect
+    async def request(method, path, **kwargs):
+        if path == '/leave_types':
+            api['calls'].append((method,path,None))
+            return [{'id':1,'name':'Holiday'}, {'id':2,'name':'Compassionate'},
+                    {'id':3,'name':'Sickness'}, {'id':4,'name':'Other'}], {}
+        return await original(method,path,**kwargs)
+    api['mock'].side_effect = request
+    entry = await setup(hass)
+    coordinator = entry.runtime_data
+    rows = coordinator.planning_rows('on_leave')
+    assert len(rows) == 1
+    assert rows[0]['leave_types'] == ['Compassionate','Holiday','On Leave','Other','Sickness']
+    assert rows[0]['times'] == ['All Day']
+    assert rows[0]['status'] == 'sickness'
+    sensor = next(s for s in hass.states.async_all('sensor') if s.attributes.get('rotacloud_status') == 'on_leave')
+    assert sensor.state == '1'
+    assert sensor.attributes['rows'][0]['leave_types'] == rows[0]['leave_types']
+    api['calls'].clear()
+    await coordinator.async_refresh()
+    assert [c[1] for c in api['calls']] == ['/users_clocked_in']
+
+
+async def test_sickness_publication_preserves_other_leave_names(hass, api):
+    day = today(hass)
+    api['users'] = [{'id':1,'first_name':'Alex'}, {'id':2,'first_name':'Morgan'}]
+    api['leave'] = [{**leave(day,1), 'user':2}]
+    original = api['mock'].side_effect
+    async def request(method,path,**kwargs):
+        if path == '/leave_types':
+            return [{'id':1,'name':'Holiday'}, {'id':3,'name':'Sickness'}], {}
+        return await original(method,path,**kwargs)
+    api['mock'].side_effect = request
+    entry = await setup(hass)
+    assert (await entry.runtime_data.async_mark_sickness('1',day))['status'] == 'recorded'
+    rows = {r['staff_key']:r for r in entry.runtime_data.planning_rows('on_leave')}
+    assert rows['1']['leave_types'] == ['Sickness']
+    assert rows['2']['leave_types'] == ['Holiday']

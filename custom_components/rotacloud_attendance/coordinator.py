@@ -128,7 +128,8 @@ class AttendanceCoordinator(DataUpdateCoordinator):
         grouped = {}
         windows = list(self.windows) if self.planning_available else []
         day = datetime.fromtimestamp(self.day, ZoneInfo(self.hass.config.time_zone)).date().isoformat() if self.day else None
-        windows.extend(Window(uid, "on_leave", "All Day", "sickness")
+        windows.extend(Window(uid, "on_leave", "All Day", "sickness",
+                              self.roster.leave_type_names.get(self.roster.sickness_type_id, "Sickness"))
                        for uid, receipt_day in self._sickness_receipts if receipt_day == day)
         for window in windows:
             person = self.employees.get(window.user)
@@ -137,14 +138,22 @@ class AttendanceCoordinator(DataUpdateCoordinator):
             row = grouped.setdefault(window.user, {"staff_key": str(window.user), "name": " ".join((person.first_name, person.last_name)).strip(), "times": []})
             if window.label not in row["times"]:
                 row["times"].append(window.label)
+            if window.kind == "on_leave":
+                label = window.leave_name or ("Sickness" if window.leave_type == "sickness" else "On Leave")
+                labels = row.setdefault("leave_types", [])
+                if label not in labels:
+                    labels.append(label)
             if window.leave_type == "sickness":
                 row["status"] = "sickness"
+        for row in grouped.values():
+            if "leave_types" in row:
+                row["leave_types"].sort(key=str.casefold)
         return sorted(grouped.values(), key=lambda row: row["name"].casefold())
 
     def _publish_sickness(self, uid, day, records):
         # A confirmed write stays visible if later planning reads fail.
         self._sickness_receipts[(uid, day)] = time.monotonic()
-        leave = leave_windows(records, day, self.roster.sickness_type_id)
+        leave = leave_windows(records, day, self.roster.sickness_type_id, self.roster.leave_type_names)
         self.windows = tuple(window for window in self.windows if window.kind != "on_leave") + leave
         self.dirty_planning = True
         now = datetime.now(timezone.utc)

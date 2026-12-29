@@ -1,6 +1,6 @@
 # RotaCloud Attendance for Home Assistant
 
-Unofficial community integration. Version 0.8.1 opens PIN terminal clocking to every signed-in HA user and adds confirmed, full-day Sickness leave by clicking a Status pill in the Today table. It provides visually configurable **Status**, **Table** and **Terminal** cards with Sections layout support. Here includes staff on break and leaving; filters toggle off to show everything. Resources are registered automatically, and tables can exclude staff already scheduled or present. Cached planning, age-band break warnings and opt-in clocking remain available. Attendance viewing remains read-only by default. RotaCloud remains the system of record.
+Unofficial community integration. Version 0.8.1 opens PIN terminal clocking to every signed-in HA user and adds confirmed, full-day Sickness leave by clicking a Status pill in the Today table. On Leave pills show the leave category returned by RotaCloud. It provides visually configurable **Status**, **Table** and **Terminal** cards with Sections layout support. Here includes staff on break and leaving; filters toggle off to show everything. Resources are registered automatically, and tables can exclude staff already scheduled or present. Cached planning, age-band break warnings and opt-in clocking remain available. Attendance viewing remains read-only by default. RotaCloud remains the system of record.
 
 ## Features
 - Staff attendance status and aggregate counts.
