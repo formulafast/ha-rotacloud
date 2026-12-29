@@ -1,4 +1,4 @@
-import {subscribeTick,defaultEntry,editorFor,registerCard} from './staff-shared.js?v=0.8.0';
+import {subscribeTick,defaultEntry,editorFor,registerCard} from './staff-shared.js?v=0.8.1';
 // Live HA terminal. All attendance decisions and PIN checks run on the server.
 class FFStaffTerminal extends HTMLElement {
   constructor() {

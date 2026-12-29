@@ -416,17 +416,17 @@ async function sicknessFixture(t,width=1440){
 test('signed-in staff can confirm all-day sickness once; cancel makes no API call',async t=>{
  const page=await sicknessFixture(t,390);
  const table=page.locator('ff-staff-table').first();
- await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).click();
+ await table.getByRole('button',{name:'Late — Alex: Sickness options',exact:true}).click();
  const dialog=table.getByRole('dialog');
  assert.match(await dialog.textContent(),/Alex.*29 December 2026.*all day/);
  if(process.env.FF_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.FF_SCREENSHOT_DIR,'sickness-confirm-mobile.png'),fullPage:true});
  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
  assert.equal(await page.evaluate(()=>wsCalls.length),0);
- await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).click();
+ await table.getByRole('button',{name:'Late — Alex: Sickness options',exact:true}).click();
  await page.evaluate(()=>{const button=table.shadowRoot.querySelector('.dialog-confirm');button.click();button.click();});
  await table.getByRole('status').waitFor();
  assert.deepEqual(await page.evaluate(()=>wsCalls),[{type:'rotacloud_attendance/sickness',entry_id:'entry-a',staff_key:'1',date:'2026-12-29'}]);
- assert.equal(await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).count(),0);
+ assert.equal(await table.getByRole('button',{name:'Late — Alex: Sickness options',exact:true}).count(),0);
  assert.equal(await table.locator('tbody tr').count(),3);
  const pill=page.locator('ff-staff-table').nth(1).locator('.pill.sickness');
  assert.equal(await pill.textContent(),'Sickness');
@@ -439,10 +439,10 @@ test('uncertain sickness response blocks a repeated tap and shows reconciliation
  const page=await sicknessFixture(t);
  await page.evaluate(()=>{sicknessMode='uncertain';});
  const table=page.locator('ff-staff-table').first();
- await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).click();
+ await table.getByRole('button',{name:'Late — Alex: Sickness options',exact:true}).click();
  await table.getByRole('dialog').getByRole('button',{name:'Mark as Sickness',exact:true}).click();
  await table.getByText('Outcome unknown. Check RotaCloud before trying again.',{exact:true}).waitFor();
- assert.equal(await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).isDisabled(),true);
+ assert.equal(await table.getByRole('button',{name:'Late — Alex: Sickness options',exact:true}).isDisabled(),true);
  assert.equal(await page.evaluate(()=>wsCalls.length),1);
 });
 
@@ -452,5 +452,71 @@ test('staff who clocked today retain attendance and a secondary Sickness pill',a
  const row=page.locator('ff-staff-table').first().locator('tbody tr').filter({hasText:'Taylor'});
  assert.equal(await row.locator('.pill.status').textContent(),'Here');
  assert.equal(await row.locator('.pill.sickness').textContent(),'Sickness');
- assert.equal(await row.getByRole('button').count(),0);
+ assert.equal(await row.getByRole('button').count(),2);
+ await row.getByRole('button',{name:'Here — Taylor: Sickness options',exact:true}).click();
+ const dialog=page.locator('ff-staff-table').first().getByRole('dialog');
+ assert.match(await dialog.textContent(),/already recorded for Taylor/);
+ assert.equal(await dialog.getByRole('button',{name:'Mark as Sickness',exact:true}).count(),0);
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ await row.getByRole('button',{name:'Sickness — Taylor: Sickness options',exact:true}).click();
+ await dialog.getByRole('button',{name:'Close',exact:true}).click();
+ assert.equal(await page.evaluate(()=>wsCalls.length),0);
+});
+
+
+test('every Today attendance status opens Sickness options by keyboard or click, with no name buttons',async t=>{
+ const page=await sicknessFixture(t);
+ const table=page.locator('ff-staff-table').first();
+ assert.equal(await table.locator('tbody td:first-child button').count(),0);
+ assert.equal(await table.locator('.sickness-action').count(),0);
+ for(const [state,label]of [['due','Due'],['late','Late'],['here','Here'],['break','On break'],['leaving','Leaving'],['gone','Gone']]){
+  await page.evaluate(state=>{states['sensor.Alex']={...states['sensor.Alex'],state};window.table.hass={...hass,states:{...states}};},state);
+  const pill=table.getByRole('button',{name:label+' — Alex: Sickness options',exact:true});
+  assert.equal(await pill.textContent(),label);
+  assert.equal(await pill.getAttribute('aria-haspopup'),'dialog');
+  await pill.focus();await page.keyboard.press(state==='due'?'Space':'Enter');
+  const dialog=table.getByRole('dialog');await dialog.waitFor();
+  assert.match(await dialog.textContent(),/Alex.*29 December 2026/);
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+ }
+ assert.equal(await page.evaluate(()=>wsCalls.length),0);
+ // Action follows the Status column even when Staff is hidden or columns reordered.
+ await page.evaluate(()=>window.table.setConfig({columns:['clock_in','status'],use_group:false}));
+ await table.getByRole('button',{name:'Gone — Alex: Sickness options',exact:true}).click();
+ await table.getByRole('dialog').getByRole('button',{name:'Cancel',exact:true}).click();
+ await page.evaluate(()=>window.table.setConfig({columns:['staff','clock_in']}));
+ assert.equal(await table.locator('.status-action').count(),0);
+ assert.equal(await page.evaluate(()=>wsCalls.length),0);
+});
+
+test('On Leave pills use API category names with generic fallback, multiple types and safe text',async t=>{
+ const page=await modularFixture(t,390);
+ await page.evaluate(()=>{
+  states['sensor.on_leave'].attributes.rows=[
+   {name:'Holiday staff',times:['All Day'],leave_types:['Holiday']},
+   {name:'Compassionate staff',times:['09:00 – 13:00'],leave_types:['Compassionate']},
+   {name:'Other staff',times:['All Day'],leave_types:['Other']},
+   {name:'Custom staff',times:['All Day'],leave_types:['Custom Venue Leave']},
+   {name:'Missing type',times:['All Day']},
+   {name:'Mixed staff',times:['AM · exact times not provided','PM · exact times not provided'],status:'sickness',leave_types:['Holiday','Sickness','Holiday']},
+   {name:'Safe text',times:['All Day'],leave_types:['<img src=x onerror="window.injected=true">']}
+  ];
+  window.leave=addCard('ff-staff-table',{table_type:'leave',sort_by:'staff'});
+  window.available=addCard('ff-staff-table',{table_type:'availability'});
+ });
+ const table=page.locator('ff-staff-table').first();
+ for(const [staff,labels]of [['Holiday staff',['Holiday']],['Compassionate staff',['Compassionate']],['Other staff',['Other']],['Custom staff',['Custom Venue Leave']],['Missing type',['On Leave']],['Mixed staff',['Holiday','Sickness']]]){
+  const row=table.locator('tbody tr').filter({hasText:staff});
+  assert.deepEqual(await row.locator('.pill').allTextContents(),labels);
+ }
+ const sickness=table.locator('tbody tr').filter({hasText:'Mixed staff'}).locator('.pill.sickness');
+ assert.equal(await sickness.evaluate(x=>getComputedStyle(x).color),'rgb(245, 184, 39)');
+ assert.equal(await sickness.locator('svg').count(),1);
+ assert.equal(await table.locator('tbody img').count(),0);
+ assert.equal(await page.evaluate(()=>Boolean(window.injected)),false);
+ assert.match(await page.locator('ff-staff-table').nth(1).locator('.pill').textContent(),/Available/);
+ assert.equal(await page.evaluate(()=>wsCalls.length),0);
+ if(process.env.FF_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.FF_SCREENSHOT_DIR,'leave-types-mobile.png'),fullPage:true});
+ await page.evaluate(()=>leave.setConfig({...leave.config,sort_by:'status'}));
+ assert.match(await table.locator('tbody tr').first().textContent(),/^Safe text/);
 });
