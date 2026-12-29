@@ -1,4 +1,6 @@
-"""Native management-only attendance sensors. No writes or PIN input."""
+"""Cached attendance sensors. PINs and leave messages are never exposed."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.core import callback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -34,6 +36,9 @@ class CountSensor(CoordinatorEntity, SensorEntity):
             result["integration_version"] = VERSION
             result["integration_name"] = self.coordinator.entry.title
             result["day_start"] = self.coordinator.day
+            if self.coordinator.day is not None:
+                result["attendance_date"] = datetime.fromtimestamp(self.coordinator.day, ZoneInfo(self.coordinator.hass.config.time_zone)).date().isoformat()
+            result["sickness_supported"] = True
             result["planning_available"] = self.coordinator.planning_available
         if self.status in ("on_leave", "available"):
             result["rows"] = self.coordinator.planning_rows(self.status)
@@ -51,7 +56,7 @@ class StaffSensor(CoordinatorEntity, SensorEntity):
     _unrecorded_attributes = frozenset({"scheduled_start","scheduled_end","clock_in","clock_out",
                                       "active_break_start","completed_break_seconds","clock_in_delta_seconds",
                                       "clock_out_delta_seconds","shifts","shift_duration_seconds","staff_name",
-                                      "previous_day","total_break_seconds_today","break_warning","staff_key"})
+                                      "previous_day","total_break_seconds_today","break_warning","staff_key","sickness","hide_from_today"})
     def __init__(self, coordinator, entry_id, staff):
         super().__init__(coordinator)
         self.uid = staff.user_id
@@ -74,4 +79,5 @@ class StaffSensor(CoordinatorEntity, SensorEntity):
                 "shift_duration_seconds":a.shift_seconds(a.clock_out) if a and a.clock_out is not None else None,
                 "previous_day":staff.previous_day,"total_break_seconds_today":staff.total_break_seconds_today,
                 "break_warning":staff.break_warning,
+                "sickness":staff.sickness,"hide_from_today":staff.hide_from_today,
                 "shifts":[{"id":x.id,"start":x.start,"end":x.end} for x in staff.shifts]}

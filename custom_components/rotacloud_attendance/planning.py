@@ -37,6 +37,7 @@ class Window:
     user: int
     kind: str
     label: str
+    leave_type: str | None = None
 
 
 def _time_label(start, end):
@@ -66,7 +67,7 @@ def availability_windows(rows, day):
     return tuple(dict.fromkeys(result))
 
 
-def leave_windows(rows, day):
+def leave_windows(rows, day, sickness_type_id=None):
     result = []
     for row in rows:
         uid = row.get("user")
@@ -88,5 +89,6 @@ def leave_windows(rows, day):
                     label = first.upper() + " · exact times not provided"
                 else:
                     label = "Part Day · exact times not provided"
-            result.append(Window(uid, "on_leave", label))
+            leave_type = "sickness" if sickness_type_id is not None and row.get("type") == sickness_type_id else None
+            result.append(Window(uid, "on_leave", label, leave_type))
     return tuple(dict.fromkeys(result))

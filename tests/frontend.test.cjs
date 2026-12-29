@@ -91,12 +91,16 @@ test("duplicate taps send one mutation; uncertain failure invites reconciliation
   assert.equal(await page.evaluate(()=>calls.filter(x=>x.type.endsWith("act")).length),1);
   assert.equal(await page.evaluate(()=>card.person),null);
 });
-test("non-administrators cannot enter a PIN",async t=>{
+test("non-admin users can clock in; signed-out users cannot enter a PIN",async t=>{
   const page=await fixture(t);
   await page.evaluate(()=>{card.hass={...card._hass,user:{id:"staff",is_admin:false}};});
-  await page.getByText("Administrator access is required.",{exact:true}).waitFor();
+  await pin(page);
+  await page.getByRole("button",{name:"CLOCK IN",exact:true}).click();
+  await page.getByRole("heading",{name:"Clocked in",exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>calls.length),2);
+  await page.evaluate(()=>{card.hass={...card._hass,user:null};});
+  await page.getByText("Sign in to Home Assistant to use the terminal.",{exact:true}).waitFor();
   assert.equal(await page.getByRole("button").count(),0);
-  assert.equal(await page.evaluate(()=>calls.length),0);
 });
 
 async function liveFixture(t,width=1440){
@@ -389,4 +393,64 @@ test('linked tables ignore saved defaults until a Status card is selected',async
  assert.equal(await page.locator('tbody tr').count(),4);
  await page.locator('ff-staff-status').getByRole('button',{name:'Gone',exact:true}).click();assert.equal(await page.locator('tbody tr').count(),2);
  await page.locator('ff-staff-status').getByRole('button',{name:'Gone',exact:true}).click();assert.equal(await page.locator('tbody tr').count(),4);
+});
+
+async function sicknessFixture(t,width=1440){
+ const page=await modularFixture(t,width);
+ await page.evaluate(()=>{
+  hass.user={id:'staff',is_admin:false};
+  Object.assign(states['sensor.count_present'].attributes,{sickness_supported:true,attendance_date:'2026-12-29'});
+  for(const [key,state] of Object.entries(states))if(state.attributes.rotacloud_kind==='staff')state.attributes.staff_key=key==='sensor.Alex'?'1':key;
+  window.sicknessMode='success';
+  hass.callWS=async msg=>{wsCalls.push(msg);if(sicknessMode==='uncertain')throw Error('connection lost');
+   await new Promise(r=>setTimeout(r,30));
+   states['sensor.Alex']={...states['sensor.Alex'],state:'sickness',attributes:{...states['sensor.Alex'].attributes,sickness:true,hide_from_today:true}};
+   states['sensor.on_leave'].attributes.rows.push({staff_key:'1',name:'Alex',times:['All Day'],status:'sickness'});
+   for(const c of cards)c.hass={...hass,states:{...states}};
+   return {status:'recorded',date:msg.date};
+  };
+  window.table=addCard('ff-staff-table');window.leave=addCard('ff-staff-table',{table_type:'leave'});
+ });return page;
+}
+
+test('signed-in staff can confirm all-day sickness once; cancel makes no API call',async t=>{
+ const page=await sicknessFixture(t,390);
+ const table=page.locator('ff-staff-table').first();
+ await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).click();
+ const dialog=table.getByRole('dialog');
+ assert.match(await dialog.textContent(),/Alex.*29 December 2026.*all day/);
+ if(process.env.FF_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.FF_SCREENSHOT_DIR,'sickness-confirm-mobile.png'),fullPage:true});
+ await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+ assert.equal(await page.evaluate(()=>wsCalls.length),0);
+ await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).click();
+ await page.evaluate(()=>{const button=table.shadowRoot.querySelector('.dialog-confirm');button.click();button.click();});
+ await table.getByRole('status').waitFor();
+ assert.deepEqual(await page.evaluate(()=>wsCalls),[{type:'rotacloud_attendance/sickness',entry_id:'entry-a',staff_key:'1',date:'2026-12-29'}]);
+ assert.equal(await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).count(),0);
+ assert.equal(await table.locator('tbody tr').count(),3);
+ const pill=page.locator('ff-staff-table').nth(1).locator('.pill.sickness');
+ assert.equal(await pill.textContent(),'Sickness');
+ assert.equal(await pill.locator('svg').count(),1);
+ assert.equal(await pill.evaluate(x=>getComputedStyle(x).color),'rgb(245, 184, 39)');
+ if(process.env.FF_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.FF_SCREENSHOT_DIR,'sickness-saved-mobile.png'),fullPage:true});
+});
+
+test('uncertain sickness response blocks a repeated tap and shows reconciliation message',async t=>{
+ const page=await sicknessFixture(t);
+ await page.evaluate(()=>{sicknessMode='uncertain';});
+ const table=page.locator('ff-staff-table').first();
+ await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).click();
+ await table.getByRole('dialog').getByRole('button',{name:'Mark as Sickness',exact:true}).click();
+ await table.getByText('Outcome unknown. Check RotaCloud before trying again.',{exact:true}).waitFor();
+ assert.equal(await table.getByRole('button',{name:'Mark Alex as Sickness',exact:true}).isDisabled(),true);
+ assert.equal(await page.evaluate(()=>wsCalls.length),1);
+});
+
+test('staff who clocked today retain attendance and a secondary Sickness pill',async t=>{
+ const page=await sicknessFixture(t);
+ await page.evaluate(()=>{states['sensor.Taylor'].attributes.sickness=true;for(const c of cards)c.hass={...hass,states:{...states}};});
+ const row=page.locator('ff-staff-table').first().locator('tbody tr').filter({hasText:'Taylor'});
+ assert.equal(await row.locator('.pill.status').textContent(),'Here');
+ assert.equal(await row.locator('.pill.sickness').textContent(),'Sickness');
+ assert.equal(await row.getByRole('button').count(),0);
 });

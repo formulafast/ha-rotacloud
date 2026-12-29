@@ -1,8 +1,10 @@
-// Shared browser-only plumbing. No polling, credentials or attendance writes.
+// Shared browser plumbing. Explicit authenticated actions only; no API polling or stored credentials.
 export const STATUS = {here:['Here','#22c55e'],break:['On break','#eab308'],leaving:['Leaving','#a78bfa'],due:['Due','#60a5fa'],late:['Late','#ef4444'],gone:['Gone','#9ca3af'],on_leave:['On Leave','#f472b6'],available:['Available','#2dd4bf']};
+export const SICKNESS = ['Sickness','#f5b827'];
 export const COLUMNS = {staff:'Staff',status:'Status',scheduled:'Scheduled',clock_in:'Clock-in',clock_out:'Clock-out',breaks:'Breaks today',duration:'Shift duration',times:'Times'};
 export const attendanceColumns = ['staff','status','scheduled','clock_in','clock_out','breaks','duration'];
 export const planningColumns = ['staff','status','times'];
+const sicknessRequests=new Map();
 const ticks=new Set(), scopes=new WeakMap(), refreshing=new Map();
 let timer;
 export function subscribeTick(fn){ticks.add(fn);if(!timer)timer=setInterval(()=>{if(!document.hidden)for(const cb of ticks)cb();},60000);return ()=>{ticks.delete(fn);if(!ticks.size){clearInterval(timer);timer=null;}};}
@@ -15,6 +17,17 @@ export function stateSignature(hass,entry,status){const p=projection(hass),key=J
 function scopeFor(card){if(card.preview)return card;let node=card;while(node){if(['hui-card-preview','hui-card-picker','hui-dialog-edit-card'].includes(node.localName))return card;if(node.localName==='hui-view')return node;node=node.parentNode||node.host;}return document.body;}
 export function joinGroup(card,entry,name,callback){if(!name)return null;const scope=scopeFor(card);let groups=scopes.get(scope);if(!groups){groups=new Map();scopes.set(scope,groups);}const key=JSON.stringify([entry,name]);let group=groups.get(key);if(!group){group={filter:null,listeners:new Set()};groups.set(key,group);}group.listeners.add(callback);return {get filter(){return group.filter;},select(value){group.filter=value;for(const cb of group.listeners)cb();},leave(){group.listeners.delete(callback);if(!group.listeners.size)groups.delete(key);}};}
 export function refreshData(hass,entry){if(refreshing.has(entry))return refreshing.get(entry);const task=Promise.resolve().then(()=>hass.callWS({type:'rotacloud_attendance/refresh',entry_id:entry})).finally(()=>refreshing.delete(entry));refreshing.set(entry,task);return task;}
+export function recordSickness(hass, target) {
+ const key=JSON.stringify([target.entry_id,target.staff_key,target.date]);
+ if(sicknessRequests.has(key))return sicknessRequests.get(key);
+ let timeout;
+ const task=Promise.race([
+  Promise.resolve().then(()=>hass.callWS({type:'rotacloud_attendance/sickness',entry_id:target.entry_id,staff_key:target.staff_key,date:target.date})),
+  new Promise((resolve,reject)=>{timeout=setTimeout(()=>reject(new Error('timeout')),100000);})
+ ]).finally(()=>{clearTimeout(timeout);sicknessRequests.delete(key);});
+ sicknessRequests.set(key,task);
+ return task;
+}
 export function registerCard(type,name,description){window.customCards=window.customCards||[];if(!window.customCards.some(x=>x.type===type))window.customCards.push({type,name,description,preview:true});}
 export function editorFor(kind){const editor=document.createElement('ff-rotacloud-editor');editor.kind=kind;return editor;}
 export function matchesStatus(filter,status){return filter==='all'||(filter==='here'?['here','break','leaving'].includes(status):filter===status);}

@@ -17,6 +17,17 @@ def api():
 
     async def request(method, path, *, body=None, params=None):
         state["calls"].append((method, path, body))
+        if path == "/leave_types":
+            return [{"id": 3, "name": "Sickness"}], {}
+        if method == "POST" and path == "/leave":
+            if state.get("leave_error"):
+                raise state["leave_error"]
+            if "leave_response" in state:
+                return state["leave_response"], {}
+            record = {**body, "id": 101, "user": body["users"][0], "status": "approved",
+                      "dates": [{"date": body["start_date"], "days": 1}]}
+            state.setdefault("leave", []).append(record)
+            return [record], {}
         if path in ("/leave", "/availability"):
             return state.get(path[1:], []), {}
         if path == "/terminals/1":
@@ -76,9 +87,9 @@ async def send(client, entry, command, **data):
     return await client.receive_json()
 
 
-async def test_full_clocking_flow_and_duplicate_prevention(hass, hass_ws_client, api):
+async def test_full_clocking_flow_and_duplicate_prevention(hass, hass_ws_client, hass_read_only_access_token, api):
     entry = await setup(hass)
-    client = await hass_ws_client(hass)
+    client = await hass_ws_client(hass, access_token=hass_read_only_access_token)
     for action in ("clock_in", "start_break", "end_break", "clock_out"):
         identified = await send(client, entry, "identify", password="1234")
         assert identified["success"], identified
@@ -103,7 +114,7 @@ async def test_full_clocking_flow_and_duplicate_prevention(hass, hass_ws_client,
     assert result["result"]["break_seconds"] == 60
 
 
-async def test_disabled_and_nonadmin_rejected_before_api(hass, hass_ws_client, hass_read_only_access_token, api):
+async def test_disabled_clocking_rejects_all_users_before_api(hass, hass_ws_client, hass_read_only_access_token, api):
     entry = await setup(hass, enabled=False)
     admin = await hass_ws_client(hass)
     api["calls"].clear()
@@ -114,7 +125,7 @@ async def test_disabled_and_nonadmin_rejected_before_api(hass, hass_ws_client, h
     for command, data in (("identify", {"password": "1234"}),
                            ("act", {"token": "a"*43, "action": "clock_out"})):
         result = await send(reader, entry, command, **data)
-        assert result["error"]["code"] == "unauthorized"
+        assert result["error"]["code"] == "terminal_error"
     assert not api["calls"]
 
 
@@ -300,7 +311,7 @@ async def test_planning_is_cached_and_dob_is_not_published(hass, api):
     api["leave"] = [{"user":1,"status":"approved","dates":[{"date":day,"days":1}]}]
     api["availability"] = [{"user":1,"dates":[{"date":day,"available":[{"start_time":"09:00","end_time":"13:00"},{"start_time":"17:00","end_time":"19:00"}]}]}]
     entry = await setup(hass)
-    assert len(api["calls"]) == 6
+    assert len(api["calls"]) == 7
     assert entry.runtime_data.windows, (day, hass.config.time_zone, api["leave"], entry.runtime_data.windows)
     assert entry.runtime_data.employees[1].age_band == "adult"
     counts = {s.attributes.get("rotacloud_status"):s for s in hass.states.async_all("sensor") if s.attributes.get("rotacloud_kind")=="count"}
