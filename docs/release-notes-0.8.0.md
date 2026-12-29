@@ -33,7 +33,7 @@ Confirmed leave is published immediately from the response, including if a later
 3. Restart HA, then reload the browser. Do not add duplicate JavaScript resources. For YAML-managed resources, use the existing Repair guidance with both URLs set to `?v=0.8.0`.
 4. Open an existing terminal as a signed-in non-admin user. In the Today table, verify the Sickness confirmation dialog. Only confirm for a genuine absence: this writes to RotaCloud.
 
-Validation: 60 offline tests, 46 isolated HA 2026.12.4 tests and 30 Chromium tests pass locally, including non-admin clocking, sickness confirmation, completed attendance retention, duplicate/uncertain writes and mobile/Sections layouts. GitHub CI also checks HA 2026.11.3. Automated verification uses fictional employees and leave in isolated HA/Chromium tests. No live clocking, live leave changes, HA installation or restart are performed as part of development.
+Validation: 60 offline tests, 46 isolated HA 2026.12.4 tests and 30 Chromium tests pass locally, including non-admin clocking, sickness confirmation, completed attendance retention, duplicate/uncertain writes and mobile/Sections layouts. GitHub CI checks both HA 2026.11.3 and 2026.12.4 with a compatible test-only Bluetooth dependency pinned to avoid fixture setup failures. Automated verification uses fictional employees and leave in isolated HA/Chromium tests. No live clocking, live leave changes, HA installation or restart are performed as part of development.
 
 To roll back, install v0.7.0, restart HA and reload the browser. Terminal access returns to administrators only and the Sickness action disappears. Leave already saved in RotaCloud remains there; amend it in RotaCloud if needed.
 
