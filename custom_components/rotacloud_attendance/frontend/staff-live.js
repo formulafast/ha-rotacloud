@@ -1,5 +1,5 @@
-import {STATUS,COLUMNS,attendanceColumns,planningColumns,subscribeTick,defaultEntry,integrations,statesFor,stateSignature,joinGroup,refreshData,registerCard,editorFor,matchesStatus,SICKNESS,recordSickness} from './staff-shared.js?v=0.8.0';
-/* Dashboard: cached HA state only. API reads happen only via explicit Refresh. */
+import {STATUS,COLUMNS,attendanceColumns,planningColumns,subscribeTick,defaultEntry,integrations,statesFor,stateSignature,joinGroup,refreshData,registerCard,editorFor,matchesStatus,SICKNESS,recordSickness} from './staff-shared.js?v=0.8.1';
+/* Dashboard: cached HA state. API work happens only via explicit user actions. */
 class FFStaffLive extends HTMLElement {
  constructor(){super();this.attachShadow({mode:'open'});this.filter='all';this.refreshing=false;this.error='';}
  setConfig(config){
@@ -26,7 +26,7 @@ class FFStaffLive extends HTMLElement {
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');for(const [key,value]of Object.entries({viewBox:'0 0 24 24','aria-hidden':'true',class:'icon',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(key,value);const p=document.createElementNS(ns,'path');p.setAttribute('d',paths[kind]||paths.due);svg.append(p);parent.append(svg);return svg;}
  shell(){if(this.shadowRoot.querySelector('main'))return;
   this.shadowRoot.innerHTML=`<style>
-:host([hidden]){display:none!important}:host([data-card-kind=status]){height:100%;min-width:0}:host{display:block;color:var(--primary-text-color,#fff);font-family:Nunito,Arial,sans-serif}*{box-sizing:border-box}main{padding:clamp(12px,2vw,28px)}header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}h2,h3{font-family:Montserrat,Arial,sans-serif;font-style:italic;text-transform:uppercase;margin:0}h2{font-size:25px}h3{font-size:16px;margin:24px 0 12px}.counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:9px;margin:12px 0 22px}button{font:inherit;color:inherit;background:var(--card-background-color,#252525);border:2px solid transparent;box-shadow:0 0 0 1px var(--divider-color,#444);border-radius:12px;padding:12px 6px;cursor:pointer;touch-action:manipulation}button.selected{border-color:#ff6600;box-shadow:none}button:focus-visible{outline:3px solid #ff6600;outline-offset:3px}button:disabled{opacity:.55;cursor:wait}button strong{display:block;font-size:27px;font-variant-numeric:tabular-nums}button small{display:block;font-size:12px}.refresh{display:flex;align-items:center;gap:7px;padding:9px 14px;min-height:43px}.icon{width:21px;height:21px;vertical-align:middle;flex:none}.counts .icon{display:block;margin:0 auto 5px}.scroll{overflow:auto;border:1px solid var(--divider-color,#444);border-radius:12px;background:var(--card-background-color,#252525)}table{color:inherit;border-collapse:collapse;width:100%;min-width:960px;font-variant-numeric:tabular-nums}th,td{padding:14px 12px;text-align:left;border-bottom:1px solid var(--divider-color,#444);white-space:nowrap}th{font-size:12px;color:var(--secondary-text-color,#aaa);text-transform:uppercase}td{font-size:14px}.sickness-action{display:inline-flex;align-items:center;gap:5px;margin-left:12px;padding:5px 8px;font-size:12px;border:1px solid #f5b82766;color:#f5b827;border-radius:8px;box-shadow:none}.sickness-action .icon{width:15px;height:15px}dialog{max-width:min(440px,calc(100vw - 32px));background:var(--card-background-color,#252525);color:inherit;border:1px solid var(--divider-color,#555);border-radius:14px;padding:22px;font:inherit}dialog::backdrop{background:#0009}dialog h3{margin:0 0 16px}dialog p{line-height:1.5;white-space:normal}.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.dialog-actions button{padding:10px 14px}.dialog-confirm{background:#f5b827;color:#121212}.notice{font-size:14px;color:#80d5aa;margin:0 0 12px}.attendance th:not(:first-child),.attendance td:not(:first-child){text-align:center}tbody tr:last-child td{border-bottom:0}tfoot td{text-align:right!important;font-size:12px;color:var(--secondary-text-color,#aaa);padding:10px 12px;border-bottom:0;border-top:1px solid var(--divider-color,#444)}.planning table{min-width:420px}.planning td:nth-child(2),.planning th:nth-child(2){text-align:center}.pill{display:inline-flex;align-items:center;justify-content:center;gap:5px;border-radius:999px;line-height:1.35;font-size:12px;font-weight:800;padding:5px 10px;border:1px solid transparent}.pill .icon{width:15px;height:15px}.timing{margin-left:8px}.actual{display:inline-flex;align-items:center}.duration{position:relative;padding-left:38px;padding-right:38px}.finish{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:19px}.warning{display:inline-flex;color:#eab308;margin-left:8px;vertical-align:middle}.warning .icon{width:17px;height:17px}.standalone{padding:12px}.standalone.status-card{padding:1px;height:100%}.standalone.status-card .counts{margin:0;display:block;height:100%}.standalone.status-card .counts button{width:100%;height:100%;min-height:100px}.standalone header{margin-bottom:12px}.standalone h2{font-size:20px}.msg,.error{font-size:14px;color:var(--secondary-text-color,#aaa);padding:12px 0}.error{color:#fca5a5}[hidden]{display:none!important}
+:host([hidden]){display:none!important}:host([data-card-kind=status]){height:100%;min-width:0}:host{display:block;color:var(--primary-text-color,#fff);font-family:Nunito,Arial,sans-serif}*{box-sizing:border-box}main{padding:clamp(12px,2vw,28px)}header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}h2,h3{font-family:Montserrat,Arial,sans-serif;font-style:italic;text-transform:uppercase;margin:0}h2{font-size:25px}h3{font-size:16px;margin:24px 0 12px}.counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:9px;margin:12px 0 22px}button{font:inherit;color:inherit;background:var(--card-background-color,#252525);border:2px solid transparent;box-shadow:0 0 0 1px var(--divider-color,#444);border-radius:12px;padding:12px 6px;cursor:pointer;touch-action:manipulation}button.selected{border-color:#ff6600;box-shadow:none}button:focus-visible{outline:3px solid #ff6600;outline-offset:3px}button:disabled{opacity:.55;cursor:wait}button strong{display:block;font-size:27px;font-variant-numeric:tabular-nums}button small{display:block;font-size:12px}.refresh{display:flex;align-items:center;gap:7px;padding:9px 14px;min-height:43px}.icon{width:21px;height:21px;vertical-align:middle;flex:none}.counts .icon{display:block;margin:0 auto 5px}.scroll{overflow:auto;border:1px solid var(--divider-color,#444);border-radius:12px;background:var(--card-background-color,#252525)}table{color:inherit;border-collapse:collapse;width:100%;min-width:960px;font-variant-numeric:tabular-nums}th,td{padding:14px 12px;text-align:left;border-bottom:1px solid var(--divider-color,#444);white-space:nowrap}th{font-size:12px;color:var(--secondary-text-color,#aaa);text-transform:uppercase}td{font-size:14px}.status-action{box-shadow:none}.status-action:focus-visible{outline:3px solid #ff6600;outline-offset:3px}dialog{max-width:min(440px,calc(100vw - 32px));background:var(--card-background-color,#252525);color:inherit;border:1px solid var(--divider-color,#555);border-radius:14px;padding:22px;font:inherit}dialog::backdrop{background:#0009}dialog h3{margin:0 0 16px}dialog p{line-height:1.5;white-space:normal}.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.dialog-actions button{padding:10px 14px}.dialog-confirm{background:#f5b827;color:#121212}.notice{font-size:14px;color:#80d5aa;margin:0 0 12px}.attendance th:not(:first-child),.attendance td:not(:first-child){text-align:center}tbody tr:last-child td{border-bottom:0}tfoot td{text-align:right!important;font-size:12px;color:var(--secondary-text-color,#aaa);padding:10px 12px;border-bottom:0;border-top:1px solid var(--divider-color,#444)}.planning table{min-width:420px}.planning td:nth-child(2),.planning th:nth-child(2){text-align:center}.pill{display:inline-flex;align-items:center;justify-content:center;gap:5px;border-radius:999px;line-height:1.35;font-size:12px;font-weight:800;padding:5px 10px;border:1px solid transparent}.pill .icon{width:15px;height:15px}.timing{margin-left:8px}.actual{display:inline-flex;align-items:center}.duration{position:relative;padding-left:38px;padding-right:38px}.finish{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:19px}.warning{display:inline-flex;color:#eab308;margin-left:8px;vertical-align:middle}.warning .icon{width:17px;height:17px}.standalone{padding:12px}.standalone.status-card{padding:1px;height:100%}.standalone.status-card .counts{margin:0;display:block;height:100%}.standalone.status-card .counts button{width:100%;height:100%;min-height:100px}.standalone header{margin-bottom:12px}.standalone h2{font-size:20px}.msg,.error{font-size:14px;color:var(--secondary-text-color,#aaa);padding:12px 0}.error{color:#fca5a5}[hidden]{display:none!important}
 </style><main><header><h2>Dashboard</h2><button type="button" class="refresh"></button></header><div class="error" role="status" hidden></div><div class="counts"></div><section class="primary"></section><section class="planning"></section><section class="previous"></section></main>`;
   const refresh=this.shadowRoot.querySelector('.refresh');this.icon('refresh',refresh);this.add('span','Refresh',refresh);refresh.addEventListener('click',()=>void this.refresh());
   const grid=this.shadowRoot.querySelector('.counts');const items=this.cardKind==='status'?Object.entries(this.meta()).filter(([key])=>key===(this.config?.status||'here')):[];for(const [key,[label,color]]of items){const b=this.add('button',null,grid);b.type='button';b.dataset.filter=key;b.setAttribute('aria-label','Filter: '+label);this.icon(key,b).style.color=color;this.add('strong','—',b);this.add('small',key==='all'?'Clocked in / show all':label,b);b.addEventListener('click',()=>this.cardKind==='status'?this.tapStatus():this.selectFilter(key));}
@@ -71,22 +71,28 @@ class FFStaffTable extends FFStaffLive {
  getCardSize(){return 6;}
  canMarkSickness(){return Boolean(this._hass?.user?.id&&this.present?.attributes.sickness_supported);}
  sicknessActions(table,rows,columns){
-  const column=columns.indexOf('staff');
+  const column=columns.indexOf('status');
   if(column<0||!this.canMarkSickness())return;
   const date=this.present.attributes.attendance_date;
   if(!date)return;
   const cells=table.querySelectorAll('tbody tr');
   rows.forEach((staff,index)=>{
    const attributes=staff.attributes;
-   if(attributes.sickness||!attributes.staff_key)return;
-   const button=this.add('button',null,cells[index].children[column],'sickness-action');
-   button.type='button';
+   if(!attributes.staff_key)return;
    const name=attributes.staff_name||attributes.friendly_name||'Employee';
-   button.setAttribute('aria-label','Mark '+name+' as Sickness');
-   this.icon('sickness',button);
-   this.add('span','Sickness',button);
-   button.disabled=Boolean(this.sicknessBusy||this.sicknessBlocked?.has(attributes.staff_key));
-   button.addEventListener('click',()=>this.openSicknessDialog({entry_id:this.entry(),staff_key:attributes.staff_key,date,name}));
+   for(const pill of cells[index].children[column].querySelectorAll('.pill.status,.pill.sickness')){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className=pill.className+' status-action';
+    button.style.cssText=pill.style.cssText;
+    button.replaceChildren(...pill.childNodes);
+    button.setAttribute('aria-label',button.textContent+' — '+name+': Sickness options');
+    button.setAttribute('aria-haspopup','dialog');
+    button.title='Sickness options for '+name;
+    button.disabled=Boolean(this.sicknessBusy||this.sicknessBlocked?.has(attributes.staff_key));
+    button.addEventListener('click',()=>this.openSicknessDialog({entry_id:this.entry(),staff_key:attributes.staff_key,date,name,alreadySick:Boolean(attributes.sickness)}));
+    pill.replaceWith(button);
+   }
   });
  }
  openSicknessDialog(target){
@@ -98,16 +104,18 @@ class FFStaffTable extends FFStaffLive {
    dialog.addEventListener('cancel',event=>{if(this.sicknessBusy)event.preventDefault();});
   }
   dialog.replaceChildren();
-  this.add('h3','Mark as Sickness',dialog).id='sickness-title';
+  this.add('h3',target.alreadySick?'Sickness leave':'Mark as Sickness',dialog).id='sickness-title';
   const date=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',dateStyle:'long'}).format(new Date(target.date+'T00:00:00Z'));
-  this.add('p','Record Sickness leave for '+target.name+' on '+date+' (all day)?',dialog);
+  this.add('p',target.alreadySick?'Sickness leave is already recorded for '+target.name+' on '+date+'. Adjust existing leave in RotaCloud.':'Record Sickness leave for '+target.name+' on '+date+' (all day)?',dialog);
   const actions=this.add('div',null,dialog,'dialog-actions');
-  const cancel=this.add('button','Cancel',actions);
+  const cancel=this.add('button',target.alreadySick?'Close':'Cancel',actions);
   cancel.type='button';
   cancel.addEventListener('click',()=>dialog.close());
-  const confirm=this.add('button','Mark as Sickness',actions,'dialog-confirm');
-  confirm.type='button';
-  confirm.addEventListener('click',()=>void this.saveSickness(target,dialog));
+  if(!target.alreadySick){
+   const confirm=this.add('button','Mark as Sickness',actions,'dialog-confirm');
+   confirm.type='button';
+   confirm.addEventListener('click',()=>void this.saveSickness(target,dialog));
+  }
   dialog.showModal();
  }
  async saveSickness(target,dialog){
