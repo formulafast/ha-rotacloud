@@ -13,6 +13,7 @@ from .const import (CONF_POLL, CONF_LATE, CONF_LEAVING, DEFAULT_POLL, DEFAULT_LA
                     DEFAULT_LEAVING, REFRESH_EVENT)
 from .roster import RosterClient
 from .snapshot import day_bounds, snapshot
+from .planning import Window, leave_windows
 from .terminal import Terminal, TerminalError
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ class AttendanceCoordinator(DataUpdateCoordinator):
         self.dirty_planning = True
         self._manual_task = None
         self._last_manual = float("-inf")
+        self._sickness_unknown = set()
+        self._sickness_receipts = {}
         self.io_lock = asyncio.Lock()
         self.terminal = Terminal(client, self._eligible, self._shifts_for, self._terminal_changed,
                                  scheduled_end_for=self._scheduled_end, daily_breaks_for=self._daily_breaks)
@@ -114,22 +117,114 @@ class AttendanceCoordinator(DataUpdateCoordinator):
         return day_bounds(now, ZoneInfo(self.hass.config.time_zone))
 
     def _project(self, now, today, tomorrow):
+        day = now.astimezone(ZoneInfo(self.hass.config.time_zone)).date().isoformat()
+        sickness_users = {window.user for window in self.windows if window.leave_type == "sickness"}
+        sickness_users.update(uid for uid, receipt_day in self._sickness_receipts if receipt_day == day)
         return snapshot(self.employees,self.shifts,self.active,self.completed,int(now.timestamp()),today,tomorrow,
                         self.entry.options.get(CONF_LATE,DEFAULT_LATE),self.entry.options.get(CONF_LEAVING,DEFAULT_LEAVING),
-                        self.entry.options)
+                        self.entry.options, sickness_users)
 
     def planning_rows(self, kind):
         grouped = {}
-        if not self.planning_available:
-            return []
-        for window in self.windows:
+        windows = list(self.windows) if self.planning_available else []
+        day = datetime.fromtimestamp(self.day, ZoneInfo(self.hass.config.time_zone)).date().isoformat() if self.day else None
+        windows.extend(Window(uid, "on_leave", "All Day", "sickness")
+                       for uid, receipt_day in self._sickness_receipts if receipt_day == day)
+        for window in windows:
             person = self.employees.get(window.user)
             if window.kind != kind or person is None:
                 continue
             row = grouped.setdefault(window.user, {"staff_key": str(window.user), "name": " ".join((person.first_name, person.last_name)).strip(), "times": []})
             if window.label not in row["times"]:
                 row["times"].append(window.label)
+            if window.leave_type == "sickness":
+                row["status"] = "sickness"
         return sorted(grouped.values(), key=lambda row: row["name"].casefold())
+
+    def _publish_sickness(self, uid, day, records):
+        # A confirmed write stays visible if later planning reads fail.
+        self._sickness_receipts[(uid, day)] = time.monotonic()
+        leave = leave_windows(records, day, self.roster.sickness_type_id)
+        self.windows = tuple(window for window in self.windows if window.kind != "on_leave") + leave
+        self.dirty_planning = True
+        now = datetime.now(timezone.utc)
+        _, today, tomorrow = self._bounds(now)
+        self.last_api_refresh = int(now.timestamp())
+        try:
+            self.async_set_updated_data(self._project(now, today, tomorrow))
+        except Exception:
+            # The API has confirmed this write. A listener failure must not
+            # make it appear retryable; the next normal refresh reconciles it.
+            _LOGGER.warning("Sickness saved; local display refresh deferred")
+
+    async def async_mark_sickness(self, staff_key, day):
+        """Create one full-day Sickness record after fresh, bounded checks."""
+        uid = int(staff_key)
+        async with self.io_lock:
+            from homeassistant.config_entries import ConfigEntryState
+            now = datetime.now(timezone.utc)
+            expected_day = now.astimezone(ZoneInfo(self.hass.config.time_zone)).date().isoformat()
+            start, today, tomorrow = self._bounds(now)
+            if day != expected_day or self.day != today:
+                raise TerminalError("The day has changed. Refresh the table before marking sickness.")
+            if (not self.last_update_success or uid not in (self.data or {})
+                    or uid not in self.employees or self.data[uid].previous_day):
+                raise TerminalError("This employee is no longer listed for today. Refresh the table.")
+            key = (uid, day)
+            try:
+                sickness_type = await self.roster.sickness_type()
+                if sickness_type is None:
+                    raise TerminalError("RotaCloud's Sickness leave type is unavailable.")
+                records = await self.roster.leave_for_day(day)
+                existing = [window for window in leave_windows(records, day, sickness_type) if window.user == uid]
+                full_day_sickness = any(window.leave_type == "sickness" and window.label == "All Day"
+                                        for window in existing)
+                # Refresh actual attendance so a completed clocking stays in Today.
+                active = await self.client.clocked_in()
+                completed = await self.roster.completed(start, tomorrow)
+                if self.entry.state != ConfigEntryState.LOADED or self.entry.runtime_data is not self:
+                    raise TerminalError("The integration was reloaded. Refresh the table.")
+                if self._bounds(datetime.now(timezone.utc))[1] != today:
+                    raise TerminalError("The day has changed. Refresh the table before marking sickness.")
+                self.active, self.completed = active, completed
+                recent = key in self._sickness_receipts
+                if full_day_sickness or recent:
+                    self._sickness_unknown.discard(key)
+                    self._publish_sickness(uid, day, records)
+                    return {"status": "already_recorded", "date": day}
+                if key in self._sickness_unknown:
+                    raise TerminalError("Outcome unknown. Check RotaCloud before trying again.")
+                if existing:
+                    raise TerminalError("Leave is already recorded for this employee today. Adjust it in RotaCloud.")
+            except (ApiError, ValueError, TypeError, KeyError, AttributeError):
+                raise TerminalError("Unable to check today's leave and attendance. Please try later.") from None
+
+            body = {"users": [uid], "type": sickness_type, "start_date": day,
+                    "start_am_pm": "am", "end_date": day, "end_am_pm": "pm"}
+            self._sickness_unknown.add(key)
+            try:
+                created, _ = await self.client._request("POST", "/leave", body=body)
+                if not isinstance(created, list) or len(created) != 1:
+                    raise ApiError(None, uncertain=True)
+                record = created[0]
+                if (not isinstance(record, dict) or type(record.get("id")) is not int
+                        or record["id"] <= 0 or record.get("start_date") != day
+                        or record.get("end_date") != day):
+                    raise ApiError(None, uncertain=True)
+                confirmed = [window for window in leave_windows(created, day, sickness_type)
+                             if window.user == uid and window.leave_type == "sickness" and window.label == "All Day"]
+                if not confirmed:
+                    raise ApiError(None, uncertain=True)
+            except ApiError as exc:
+                if exc.uncertain:
+                    raise TerminalError("Outcome unknown. Check RotaCloud before trying again.") from None
+                self._sickness_unknown.discard(key)
+                raise TerminalError("RotaCloud rejected Sickness leave (HTTP %s). Check API permissions and leave settings." % exc.status) from None
+            except (ValueError, TypeError, KeyError, AttributeError):
+                raise TerminalError("Outcome unknown. Check RotaCloud before trying again.") from None
+            self._sickness_unknown.discard(key)
+            self._publish_sickness(uid, day, records + created)
+            return {"status": "recorded", "date": day}
 
     async def async_manual_refresh(self):
         # One shared task across clients; repeated presses cannot create batches.
@@ -190,6 +285,9 @@ class AttendanceCoordinator(DataUpdateCoordinator):
         now = datetime.now(timezone.utc)
         start, today, tomorrow = self._bounds(now)
         new_day = self.day != today
+        if new_day:
+            local_day = now.astimezone(ZoneInfo(self.hass.config.time_zone)).date().isoformat()
+            self._sickness_unknown = {key for key in self._sickness_unknown if key[1] == local_day}
         try:
             # Consume flags before awaiting, so concurrent webhook invalidations aren't lost.
             users_due = self.dirty_users or mono >= self.users_until or new_day
@@ -215,6 +313,10 @@ class AttendanceCoordinator(DataUpdateCoordinator):
             if planning_due:
                 try:
                     self.windows = await self.roster.planning(now.astimezone(ZoneInfo(self.hass.config.time_zone)).date().isoformat())
+                    # A successful planning read reconciles confirmed local writes.
+                    self._sickness_receipts = {key: stamp for key, stamp in self._sickness_receipts.items()
+                                              if key[1] == now.astimezone(ZoneInfo(self.hass.config.time_zone)).date().isoformat()
+                                              and time.monotonic() - stamp < 30}
                     self.planning_available = True
                     self.planning_until = mono + PLANNING_TTL
                 except (ApiError, ValueError, TypeError, KeyError, AttributeError):

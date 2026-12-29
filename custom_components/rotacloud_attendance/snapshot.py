@@ -21,12 +21,14 @@ class Staff:
     previous_day: bool = False
     total_break_seconds_today: int = 0
     break_warning: bool = False
+    sickness: bool = False
+    hide_from_today: bool = False
 
 def day_bounds(now: datetime, tz: ZoneInfo):
     day = now.astimezone(tz).date()
     return tuple(int(datetime.combine(day + timedelta(days=i), time.min, tzinfo=tz).timestamp()) for i in (-1,0,1))
 
-def snapshot(employees, shifts, active, completed, now, today, tomorrow, late=0, leaving=15, options=None):
+def snapshot(employees, shifts, active, completed, now, today, tomorrow, late=0, leaving=15, options=None, sickness_users=()):
     """All scheduled or actually present today; include overnight overlap."""
     by_shift = {s.id:s for s in shifts}
     today_shifts = [s for s in shifts if s.start < tomorrow and s.end > today]
@@ -34,7 +36,8 @@ def snapshot(employees, shifts, active, completed, now, today, tomorrow, late=0,
     live = {a.user_id:a for a in active}
     # Live clock-ins take precedence: a new clock-in can share a rounded minute with a prior shift.
     result = {}
-    ids = set(live) | {s.user for s in today_shifts} | {a.user_id for a in history}
+    sickness_users = set(sickness_users)
+    ids = set(live) | {s.user for s in today_shifts} | {a.user_id for a in history} | sickness_users
     for uid in sorted(ids):
         person = employees.get(uid)
         name = (" ".join((person.first_name, person.last_name)).strip() if person else "") or f"Employee {uid}"
@@ -47,7 +50,11 @@ def snapshot(employees, shifts, active, completed, now, today, tomorrow, late=0,
         scheduled = by_shift.get(latest.shift_id) if latest and latest.shift_id is not None else None
         if scheduled and scheduled.user != uid:
             scheduled = None
-        if current:
+        sickness = uid in sickness_users
+        hide_from_today = sickness and not current and not past
+        if hide_from_today:
+            status = "sickness"
+        elif current:
             status = "break" if current.active_break else "leaving" if scheduled and now >= scheduled.end - leaving*60 else "here"
         elif pending:
             status = "late" if now > pending[0].start + late*60 else "due"
@@ -70,5 +77,6 @@ def snapshot(employees, shifts, active, completed, now, today, tomorrow, late=0,
                             latest.clock_in - scheduled.start if associated else None,
                             latest.clock_out - scheduled.end if associated and latest.clock_out is not None else None,
                             bool(current and current.clock_in < today), day_breaks,
-                            break_warning(latest, person.age_band if person else None, options or {}, now))
+                            break_warning(latest, person.age_band if person else None, options or {}, now),
+                            sickness, hide_from_today)
     return result

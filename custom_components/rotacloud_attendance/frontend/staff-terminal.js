@@ -1,4 +1,4 @@
-import {subscribeTick,defaultEntry,editorFor,registerCard} from './staff-shared.js?v=0.7.0';
+import {subscribeTick,defaultEntry,editorFor,registerCard} from './staff-shared.js?v=0.8.0';
 // Live HA terminal. All attendance decisions and PIN checks run on the server.
 class FFStaffTerminal extends HTMLElement {
   constructor() {
@@ -72,7 +72,7 @@ class FFStaffTerminal extends HTMLElement {
   }
   arm(ms) { clearTimeout(this.timeout); this.timeout = setTimeout(() => this.reset(), ms); }
   press(value) {
-    if (this.busy || this.stage !== "pin" || !this._hass?.user?.is_admin || !this.entry()) return;
+    if (this.busy || this.stage !== "pin" || !this._hass?.user?.id || !this.entry()) return;
     this.error = "";
     if (value === "clear") this.pin = "";
     else if (value === "back") this.pin = this.pin.slice(0,-1);
@@ -90,7 +90,7 @@ class FFStaffTerminal extends HTMLElement {
       ]);
     } catch (err) {
       if (err?.code === "terminal_error") throw new Error(err.message);
-      if (err?.code === "unauthorized") throw new Error("Administrator access is required.");
+      if (err?.code === "unauthorized") throw new Error("Sign in to Home Assistant to use the terminal.");
       if (err?.code === "unknown_command") throw new Error("Update the RotaCloud integration and restart Home Assistant.");
       throw new Error(mutation ? "Outcome unknown. Check RotaCloud before trying again." : "Clocking unavailable. Use the RotaCloud terminal.");
     } finally { clearTimeout(timeout); }
@@ -165,7 +165,7 @@ class FFStaffTerminal extends HTMLElement {
         const valueNode = el("strong",value,null,stat); if(running) valueNode.dataset.break="";
       }
     };
-    if (!this._hass?.user?.is_admin) { el("p","Administrator access is required.","err"); return; }
+    if (!this._hass?.user?.id) { el("p","Sign in to Home Assistant to use the terminal.","err"); return; }
     if (this.busy) { el("h2","Please wait…"); el("p",this.stage === "actions" ? "Saving attendance…" : "Checking PIN…"); return; }
     if (!this.entry()) { el("p","Select the RotaCloud integration in the card settings."); return; }
     if (this.stage === "pin") {

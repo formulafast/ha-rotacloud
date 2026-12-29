@@ -46,3 +46,17 @@ class SnapshotTests(unittest.TestCase):
     def test_names(self):
         r=snapshot({1:Employee(1,"Example","Staff")},[],[Attendance(1,100,None,())],[],500,0,2000)
         self.assertEqual(r[1].name,"Example Staff")
+
+    def test_sickness_only_hides_staff_without_clocking_today(self):
+        shifts=[Shift(1,1,100,200),Shift(2,2,100,200),Shift(3,3,100,200)]
+        result=snapshot({},shifts,[Attendance(2,110,None,(),2)],
+                        [Attendance(3,110,150,(),3)],160,100,300,sickness_users=[1,2,3,4])
+        self.assertEqual(result[1].status,"sickness")
+        self.assertTrue(result[1].hide_from_today)
+        self.assertTrue(result[4].hide_from_today)  # Retained even if shift removed upstream.
+        self.assertTrue(all(result[i].sickness for i in (1,2,3,4)))
+        self.assertFalse(result[2].hide_from_today)
+        self.assertFalse(result[3].hide_from_today)
+        self.assertEqual(result[3].status,"gone")
+        tomorrow=snapshot({},[],[],[],400,300,500,sickness_users=[])
+        self.assertFalse(tomorrow)

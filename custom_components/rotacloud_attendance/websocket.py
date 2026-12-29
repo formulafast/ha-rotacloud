@@ -1,6 +1,6 @@
-"""Administrator-authenticated HA transport for the attendance terminal.
+"""Authenticated HA transport for the attendance terminal and table actions.
 
-No clocking HTTP endpoints, device tokens, HA services or employee IDs in write messages.
+Clocking uses connection-bound PIN sessions over the authenticated WebSocket.
 PINs travel only in the authenticated WebSocket request and are never published.
 """
 import secrets
@@ -82,7 +82,6 @@ def _device(coordinator, connection):
     # HA redacts password/token keys in protocol errors and debug logs.
     vol.Required("password"): vol.All(str, vol.Match(r"^[0-9]{1,12}$")),
 })
-@websocket_api.require_admin
 @websocket_api.async_response
 async def identify(hass, connection, msg):
     pin = msg.pop("password")
@@ -112,7 +111,6 @@ async def identify(hass, connection, msg):
     vol.Required("action"): vol.In(("clock_in", "clock_out", "start_break", "end_break")),
     vol.Optional("shift_id"): _positive_id,
 })
-@websocket_api.require_admin
 @websocket_api.async_response
 async def act(hass, connection, msg):
     try:
@@ -125,6 +123,23 @@ async def act(hass, connection, msg):
         connection.send_result(msg["id"], result)
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/sickness",
+    vol.Required("entry_id"): str,
+    vol.Required("staff_key"): vol.All(str, vol.Match(r"^[1-9][0-9]{0,9}$")),
+    vol.Required("date"): vol.All(str, vol.Match(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")),
+})
+@websocket_api.async_response
+async def mark_sickness(hass, connection, msg):
+    try:
+        coordinator = _coordinator(hass, msg["entry_id"])
+        result = await coordinator.async_mark_sickness(msg["staff_key"], msg["date"])
+    except TerminalError as exc:
+        connection.send_error(msg["id"], "sickness_error", str(exc))
+    else:
+        connection.send_result(msg["id"], result)
+
+
 @callback
 def async_register(hass):
     key = DOMAIN + "_websocket_registered"
@@ -133,4 +148,5 @@ def async_register(hass):
     websocket_api.async_register_command(hass, identify)
     websocket_api.async_register_command(hass, act)
     websocket_api.async_register_command(hass, refresh)
+    websocket_api.async_register_command(hass, mark_sickness)
     hass.data[key] = True

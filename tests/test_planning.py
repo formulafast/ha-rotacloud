@@ -67,3 +67,12 @@ class PlanningTests(unittest.TestCase):
         self.assertTrue(result[1].previous_day)
         result=snapshot(employee,(),[],(Attendance(1,90,140,()),),150,100,200)
         self.assertFalse(result[1].previous_day)
+
+    def test_sickness_type_is_preserved_without_medical_notes(self):
+        from custom_components.rotacloud_attendance.planning import leave_windows
+        row={"user":1,"type":3,"status":"approved","admin_message":"private", "dates":[{"date":"2026-12-29","days":1}]}
+        windows=leave_windows([row],"2026-12-29",3)
+        self.assertEqual(windows[0].leave_type,"sickness")
+        self.assertEqual(windows[0].label,"All Day")
+        self.assertNotIn("private",str(windows))
+        self.assertIsNone(leave_windows([row],"2026-12-29",2)[0].leave_type)
