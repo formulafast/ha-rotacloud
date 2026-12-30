@@ -106,14 +106,14 @@ class DiagnosticTerminalTests(unittest.IsolatedAsyncioTestCase):
         person=await terminal.identify('fictional-device','1234')
         with self.assertLogs('custom_components.rotacloud_attendance.terminal',level='WARNING') as logs:
             with self.assertRaisesRegex(TerminalError,'terminal activation.*422.*Missing terminal location.*No attendance action was sent'):
-                await terminal.act('fictional-device',person['session'],'clock_out')
+                await terminal.act('fictional-device',person['session'],'clock_out', location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         client.clock_out.assert_not_awaited()
         client.prepare_terminal.assert_awaited_once()
         self.assertIn('terminal activation',str(logs.output))
         for private in ['1234','Alex','fictional-device','Missing terminal location']:
             self.assertNotIn(private,str(logs.output))
         with self.assertRaises(TerminalError):
-            await terminal.act('fictional-device',person['session'],'clock_out')
+            await terminal.act('fictional-device',person['session'],'clock_out', location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         client.clock_out.assert_not_awaited()
 
     async def test_clock_out_rejection_is_distinct_from_terminal_setup(self):
@@ -126,7 +126,7 @@ class DiagnosticTerminalTests(unittest.IsolatedAsyncioTestCase):
         person=await terminal.identify('device','1234')
         with self.assertLogs('custom_components.rotacloud_attendance.terminal',level='WARNING'):
             with self.assertRaises(TerminalError) as error:
-                await terminal.act('device',person['session'],'clock_out')
+                await terminal.act('device',person['session'],'clock_out', location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         self.assertIn('clock out (HTTP 422)',str(error.exception))
         self.assertIn('Attendance record is locked.',str(error.exception))
         self.assertNotIn('terminal ID',str(error.exception))

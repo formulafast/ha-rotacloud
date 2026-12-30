@@ -1,4 +1,4 @@
-VERSION = "0.8.2"
+VERSION = "0.8.3"
 DOMAIN = "rotacloud_attendance"
 CONF_TERMINAL = "terminal_id"
 CONF_POLL = "poll_seconds"

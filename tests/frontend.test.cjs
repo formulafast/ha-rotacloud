@@ -21,6 +21,9 @@ async function fixture(t, width=1024) {
   await page.setContent('<body style="margin:0;background:#252525"></body>');
   await loadCard(page,"staff-terminal.js");
   await page.evaluate(()=>{
+    Object.defineProperty(window,'isSecureContext',{value:true,configurable:true});
+    window.geoCalls=[];
+    Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(success,error,options){geoCalls.push(options);success({coords:{latitude:51,longitude:-1,accuracy:10},timestamp:Date.now()});}}});
     window.calls=[]; window.status="out"; window.mode="normal";
     window.card=document.createElement("ff-staff-terminal");
     card.setConfig({entry_id:"fictional-entry"});
@@ -28,7 +31,7 @@ async function fixture(t, width=1024) {
       calls.push(msg);
       const now=Math.floor(Date.now()/1000);
       if(msg.type.endsWith("identify")) {
-        const result={token:"a".repeat(43),name:"Alex",state:status,
+        const result={token:"a".repeat(43),name:"Alex",state:status,device_location_required:true,
           actions:status==="out"?["clock_in"]:status==="break"?["end_break","clock_out"]:["start_break","clock_out"],
           clock_in:now-3600,scheduled_end:now+3600,break_seconds:600,break_seconds_today:780,active_break_start:now-60,
           shifts:status==="out"?[{id:7,start:now-600,end:now+3600}]:[]};
@@ -537,4 +540,71 @@ test('terminal displays rejection stage and reason as safe text without success'
  assert.equal(await page.locator('.err img').count(),0);
  assert.equal(await page.evaluate(()=>Boolean(window.injected)),false);
  assert.equal(await page.getByRole('heading',{name:'Clocked in',exact:true}).count(),0);
+});
+
+test('device location is requested only on action, is fresh, and accompanies all four actions',async t=>{
+ const page=await fixture(t);assert.equal(await page.evaluate(()=>geoCalls.length),0);
+ for(const action of ['CLOCK IN','START BREAK','END BREAK','CLOCK OUT']){
+  await pin(page);await page.getByRole('heading',{name:'Hello, Alex'}).waitFor();
+  const count=await page.evaluate(()=>geoCalls.length);
+  await page.getByRole('button',{name:action,exact:true}).click();
+  await page.getByRole('button',{name:'Done',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>geoCalls.length),count+1);
+  const call=await page.evaluate(()=>calls.at(-1));
+  assert.deepEqual(Object.keys(call.password).sort(),['accuracy','lat','lng','timestamp']);
+  assert.equal(call.password.lat,51);assert.equal(call.password.accuracy,10);
+  assert.deepEqual(await page.evaluate(()=>geoCalls.at(-1)),{enableHighAccuracy:true,maximumAge:0,timeout:10000});
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+ }
+});
+
+test('location permissions, insecure context, unavailable, stale and invalid positions fail before act',async t=>{
+ const page=await fixture(t);
+ for(const mode of ['insecure','absent','denied','unavailable','timeout','stale','invalid','throw','oldserver']){
+  await page.evaluate(mode=>{
+   card.reset();Object.defineProperty(window,'isSecureContext',{value:mode!=='insecure',configurable:true});
+   Object.defineProperty(navigator,'geolocation',{configurable:true,value:mode==='absent'?undefined:{getCurrentPosition(ok,fail){
+    if(mode==='throw')throw new Error('fictional');
+    if(['denied','unavailable','timeout'].includes(mode))return fail({code:{denied:1,unavailable:2,timeout:3}[mode]});
+    ok({coords:{latitude:mode==='invalid'?NaN:51,longitude:-1,accuracy:10},timestamp:Date.now()-(mode==='stale'?61000:0)});
+   }}});
+  },mode);
+  await pin(page);await page.getByRole('heading',{name:'Hello, Alex'}).waitFor();
+  if(mode==='oldserver')await page.evaluate(()=>{delete card.person.device_location_required;});
+  await page.getByRole('button',{name:'CLOCK IN',exact:true}).click();
+  await page.getByRole('heading',{name:'Enter your PIN',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>calls.filter(c=>c.type.endsWith('/act')).length),0,mode);
+  assert.ok(await page.locator('.err').textContent());
+ }
+});
+
+test('cancel, disconnect, account and entry changes discard late device positions',async t=>{
+ const page=await fixture(t);
+ for(const change of ['cancel','disconnect','user','entry']){
+  await page.evaluate(()=>{
+   if(!card.isConnected)document.body.append(card);
+   Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(ok){window.resolvePosition=()=>ok({coords:{latitude:51,longitude:-1,accuracy:10},timestamp:Date.now()});}}});
+  });
+  await pin(page);await page.getByRole('button',{name:'CLOCK IN',exact:true}).click();
+  await page.getByText('Getting device location…',{exact:true}).waitFor();
+  if(change==='cancel')await page.getByRole('button',{name:'Cancel',exact:true}).click();
+  else await page.evaluate(change=>{
+   if(change==='disconnect')card.remove();
+   if(change==='user')card.hass={...card._hass,user:{id:'other'}};
+   if(change==='entry')card.setConfig({entry_id:'other-entry'});
+  },change);
+  await page.evaluate(()=>resolvePosition());
+  assert.equal(await page.evaluate(()=>calls.filter(c=>c.type.endsWith('/act')).length),0,change);
+  assert.equal(await page.evaluate(()=>card.person),null);
+ }
+});
+
+test('an unanswered permission prompt has a bounded deadline and no attendance write',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(){}}});});
+ await page.clock.install();await pin(page);
+ await page.getByRole('button',{name:'CLOCK IN',exact:true}).click();
+ await page.clock.fastForward(12001);
+ await page.getByText(/Device location timed out/).waitFor();
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.type.endsWith('/act')).length),0);
 });

@@ -21,58 +21,58 @@ class TerminalSafetyTests(unittest.IsolatedAsyncioTestCase):
         return (await self.t.identify("test", "0000"))["session"]
     async def test_expired_session(self):
         token = await self.session()
-        self.now += 21
+        self.now += 46
         with self.assertRaises(TerminalError):
-            await self.t.act("test", token, "clock_in")
+            await self.t.act("test", token, "clock_in", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         self.client.clock_in.assert_not_awaited()
     async def test_new_pin_invalidates_previous_session(self):
         old = await self.session()
         await self.session()
         with self.assertRaises(TerminalError):
-            await self.t.act("test", old, "clock_in")
+            await self.t.act("test", old, "clock_in", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         self.client.clock_in.assert_not_awaited()
     async def test_eligibility_revocation(self):
         token = await self.session()
         self.t.eligible = lambda *_: False
         with self.assertRaises(TerminalError):
-            await self.t.act("test", token, "clock_in")
+            await self.t.act("test", token, "clock_in", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         self.client.clock_in.assert_not_awaited()
     async def test_concurrent_duplicate(self):
         token = await self.session()
-        results = await asyncio.gather(self.t.act("test", token, "clock_in"),
-                                       self.t.act("test", token, "clock_in"), return_exceptions=True)
+        results = await asyncio.gather(self.t.act("test", token, "clock_in", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300}),
+                                       self.t.act("test", token, "clock_in", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300}), return_exceptions=True)
         self.assertEqual(sum(isinstance(x, TerminalError) for x in results), 1)
         self.client.clock_in.assert_awaited_once()
     async def test_prewrite_api_failure(self):
         token = await self.session()
         self.client.clocked_in.side_effect = ApiError(429)
         with self.assertRaisesRegex(TerminalError, "Clocking unavailable"):
-            await self.t.act("test", token, "clock_in")
+            await self.t.act("test", token, "clock_in", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         self.client.clock_in.assert_not_awaited()
     async def test_wrong_user_response_is_uncertain(self):
         token = await self.session()
         self.client.clock_in.return_value = Attendance(2, 300, None, ())
         with self.assertRaisesRegex(TerminalError, "Outcome unknown"):
-            await self.t.act("test", token, "clock_in")
+            await self.t.act("test", token, "clock_in", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         self.change.assert_awaited_once_with(1, None)
     async def test_reconciliation_failure_does_not_invite_retry(self):
         token = await self.session()
         self.client.clock_in.side_effect = ApiError(None, uncertain=True)
         self.change.side_effect = RuntimeError("simulated callback failure")
         with self.assertRaisesRegex(TerminalError, "Outcome unknown"):
-            await self.t.act("test", token, "clock_in")
+            await self.t.act("test", token, "clock_in", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         self.client.clock_in.assert_awaited_once()
     async def test_confirmed_write_survives_callback_failure(self):
         token = await self.session()
         self.change.side_effect = RuntimeError("simulated callback failure")
-        self.assertEqual((await self.t.act("test", token, "clock_in"))["state"], "here")
+        self.assertEqual((await self.t.act("test", token, "clock_in", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300}))["state"], "here")
         self.client.clock_in.assert_awaited_once()
     async def test_mismatched_break_response(self):
         self.client.clocked_in.return_value = [Attendance(1, 100, None, (Break(200, None),))]
         token = await self.session()
         self.client.set_break.return_value = Break(201, 300)
         with self.assertRaisesRegex(TerminalError, "Outcome unknown"):
-            await self.t.act("test", token, "end_break")
+            await self.t.act("test", token, "end_break", location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         self.change.assert_awaited_once_with(1, None)
     async def test_duplicate_active_records_rejected(self):
         self.client.clocked_in.return_value = [Attendance(1, 100, None, ()), Attendance(1, 101, None, ())]
@@ -81,7 +81,7 @@ class TerminalSafetyTests(unittest.IsolatedAsyncioTestCase):
     async def test_scheduled_end_in_confirmation(self):
         self.t.shifts_for = lambda *_: (Shift(5, 1, 200, 900),)
         token = await self.session()
-        result = await self.t.act("test", token, "clock_in", 5)
+        result = await self.t.act("test", token, "clock_in", 5, location={"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":300})
         self.assertEqual(result["scheduled_end"], 900)
 
 class TransportSafetyTests(unittest.IsolatedAsyncioTestCase):

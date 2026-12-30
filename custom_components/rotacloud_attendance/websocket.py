@@ -110,13 +110,16 @@ async def identify(hass, connection, msg):
     vol.Required("token"): vol.All(str, vol.Length(min=40, max=100)),
     vol.Required("action"): vol.In(("clock_in", "clock_out", "start_break", "end_break")),
     vol.Optional("shift_id"): _positive_id,
+    # HA's transport redacts the whole password value in protocol/debug logs.
+    # On act this contains device coordinates, not the employee PIN.
+    vol.Optional("password"): dict,
 })
 @websocket_api.async_response
 async def act(hass, connection, msg):
     try:
         coordinator = _terminal(hass, msg["entry_id"])
         result = await coordinator.terminal.act(
-            _device(coordinator, connection).identity, msg["token"], msg["action"], msg.get("shift_id"))
+            _device(coordinator, connection).identity, msg["token"], msg["action"], msg.get("shift_id"), location=msg.pop("password", None))
     except TerminalError as exc:
         connection.send_error(msg["id"], "terminal_error", str(exc))
     else:

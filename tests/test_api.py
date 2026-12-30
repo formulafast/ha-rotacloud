@@ -2,6 +2,9 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock
 from custom_components.rotacloud_attendance.api import Client, ApiError
 
+from custom_components.rotacloud_attendance.location import DeviceLocation
+POSITION = DeviceLocation(51.0, -1.0, 10, 300)
+
 class ApiTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.client = Client(MagicMock(), 'example-not-a-real-key', 7)
@@ -53,15 +56,15 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_terminal_activation_is_explicit_and_uses_configured_id(self):
         self.client._activate_terminal = True
         self.client._device_id = 'home-assistant-test'
-        self.client._request.side_effect = [({'id':7,'active':False}, {}), ({'id':7,'active':True}, {})]
-        await self.client.prepare_terminal('start_break')
+        self.client._request.side_effect = [({'id':7,'active':False}, {}), ({'id':7,'active':True,'location':POSITION.payload()}, {})]
+        await self.client.prepare_terminal('start_break', POSITION)
         self.assertEqual(self.client._request.await_count, 2)
-        self.client._request.assert_awaited_with('POST','/terminals_active',body={'terminal':7,'device':'home-assistant-test'})
+        self.client._request.assert_awaited_with('POST','/terminals_active',body={'terminal':7,'device':'home-assistant-test','location':POSITION.payload()})
 
     async def test_inactive_terminal_needs_opt_in(self):
         self.client._request.return_value = ({'id':7,'active':False}, {})
         with self.assertRaises(ApiError) as error:
-            await self.client.prepare_terminal('clock_out')
+            await self.client.prepare_terminal('clock_out', POSITION)
         self.assertEqual(error.exception.reason, 'terminal_inactive')
         self.assertEqual(self.client._request.await_count, 1)
 
@@ -69,7 +72,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.client._activate_terminal = True
         self.client._request.return_value = ({'id':7,'active':False,'require_photo_breaks':True}, {})
         with self.assertRaises(ApiError) as error:
-            await self.client.prepare_terminal('start_break')
+            await self.client.prepare_terminal('start_break', POSITION)
         self.assertEqual(error.exception.reason, 'photo_required')
         self.assertEqual(self.client._request.await_count, 1)
 
@@ -77,5 +80,5 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.client._activate_terminal = True
         self.client._request.side_effect = [({'id':7,'active':False}, {}), ApiError(None, uncertain=True)]
         with self.assertRaises(ApiError):
-            await self.client.prepare_terminal('clock_out')
+            await self.client.prepare_terminal('clock_out', POSITION)
         self.assertEqual(self.client._request.await_count, 2)
