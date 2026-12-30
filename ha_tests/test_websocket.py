@@ -444,6 +444,8 @@ async def test_real_device_position_reaches_terminal_launch_and_not_entities_or_
     import logging
     entry=await setup(hass,activate_terminal=True)
     api['terminal_active']=False
+    # HA captures its debug flag when the WebSocket connection is created.
+    caplog.set_level(logging.DEBUG,logger='homeassistant.components.websocket_api')
     client=await hass_ws_client(hass)
     person=(await send(client,entry,'identify',password='1234'))['result']
     point={**location(),'lat':51.23456789,'lng':-1.98765432,'accuracy':17.123456}
@@ -453,6 +455,7 @@ async def test_real_device_position_reaches_terminal_launch_and_not_entities_or_
     assert result['success'],result
     launch=next(c for c in api['calls'] if c[1]=='/terminals_active')
     assert launch[2]['location']=={k:point[k] for k in ('lat','lng','accuracy')}
+    assert any('Received' in record.message and '/terminal/act' in record.message for record in caplog.records)
     for value in ('51.23456789','-1.98765432','17.123456'):
         assert value not in caplog.text
         assert value not in str(hass.states.async_all())
