@@ -1,4 +1,4 @@
-import {subscribeTick,defaultEntry,editorFor,registerCard} from './staff-shared.js?v=0.8.2';
+import {subscribeTick,defaultEntry,editorFor,registerCard} from './staff-shared.js?v=0.8.3';
 // Live HA terminal. All attendance decisions and PIN checks run on the server.
 class FFStaffTerminal extends HTMLElement {
   constructor() {
@@ -61,6 +61,9 @@ class FFStaffTerminal extends HTMLElement {
   }
   reset(error = "") {
     clearTimeout(this.timeout);
+    this.cancelLocation?.();
+    this.cancelLocation = null;
+    this.locating = false;
     this.generation++;
     this.stage = "pin";
     this.pin = "";
@@ -114,16 +117,51 @@ class FFStaffTerminal extends HTMLElement {
       this.render();
     } catch (err) { if (generation === this.generation) this.reset(err.message); }
   }
+  deviceLocation() {
+    const stopped = "No attendance action was sent.";
+    if (!window.isSecureContext) return Promise.reject(new Error("Device location needs a secure HTTPS connection to Home Assistant. "+stopped));
+    if (!navigator.geolocation) return Promise.reject(new Error("Device location is unavailable in this browser. "+stopped));
+    return new Promise((resolve,reject) => {
+      let finished=false, deadline;
+      const finish=(error,value) => {
+        if(finished) return;
+        finished=true; clearTimeout(deadline); this.cancelLocation=null;
+        error ? reject(new Error(error)) : resolve(value);
+      };
+      this.cancelLocation=()=>finish("Location request cancelled. "+stopped);
+      deadline=setTimeout(()=>finish("Device location timed out. Check location permissions and try again. "+stopped),12000);
+      try {
+        navigator.geolocation.getCurrentPosition(position=>{
+          const c=position.coords;
+          const value={lat:c?.latitude,lng:c?.longitude,accuracy:c?.accuracy,timestamp:position.timestamp/1000};
+          const age=Date.now()/1000-value.timestamp;
+          if(!Object.values(value).every(Number.isFinite) || Math.abs(value.lat)>90 || Math.abs(value.lng)>180 || value.accuracy<0 || age>60 || age< -5) {
+            finish("A fresh device location could not be obtained. "+stopped); return;
+          }
+          finish(null,value);
+        },error=>finish((error?.code===1 ? "Allow location access for this Home Assistant page in your browser and device settings." : error?.code===3 ? "Device location timed out. Check location permissions and try again." : "Your device could not determine its location. Check device location settings.")+" "+stopped),
+        {enableHighAccuracy:true,maximumAge:0,timeout:10000});
+      } catch { finish("Device location is unavailable. Check browser and device location settings. "+stopped); }
+    });
+  }
   async act(action) {
     if (this.busy || !this.person || !this.person.actions.includes(action)) return;
     if (action === "clock_in" && this.person.shifts.length && this.shift == null) return;
+    if (this.person.device_location_required !== true) { this.reset("Update the integration, restart Home Assistant and reload this page before clocking."); return; }
     const generation = this.generation;
     const data = {token: this.person.token, action};
     if (action === "clock_in" && this.shift != null) data.shift_id = this.shift;
     this.busy = true;
     clearTimeout(this.timeout);
+    this.locating = true;
     this.render();
     try {
+      const position = await this.deviceLocation();
+      if (generation !== this.generation || !this.isConnected) return;
+      this.locating = false;
+      this.render();
+      // HA redacts this transport field in its protocol logs; no PIN is sent on act.
+      data.password = position;
       const result = await this.request("act", data, true);
       if (generation !== this.generation || !this.isConnected) return;
       this.result = result;
@@ -166,7 +204,7 @@ class FFStaffTerminal extends HTMLElement {
       }
     };
     if (!this._hass?.user?.id) { el("p","Sign in to Home Assistant to use the terminal.","err"); return; }
-    if (this.busy) { el("h2","Please wait…"); el("p",this.stage === "actions" ? "Saving attendance…" : "Checking PIN…"); return; }
+    if (this.busy) { el("h2","Please wait…"); el("p",this.locating ? "Getting device location…" : this.stage === "actions" ? "Saving attendance…" : "Checking PIN…"); if(this.locating) button("Cancel","quiet",()=>this.reset()).disabled=false; return; }
     if (!this.entry()) { el("p","Select the RotaCloud integration in the card settings."); return; }
     if (this.stage === "pin") {
       el("h2","Enter your PIN");

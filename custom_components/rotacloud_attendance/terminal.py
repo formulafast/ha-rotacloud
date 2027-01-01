@@ -7,6 +7,7 @@ import secrets
 import time
 from .api import ApiError, Employee
 from .model import Attendance
+from .location import DeviceLocation
 
 class TerminalError(Exception):
     pass
@@ -18,6 +19,8 @@ def clocking_error(exc, phase='clocking'):
     # Deliberately omit staff identifiers, PINs and the remote error text.
     _LOGGER.warning('RotaCloud rejected %s (HTTP %s)', operation, exc.status or 'unavailable')
     reasons = {
+        "device_location_required": "Device location is required. Allow location access and reload the terminal card. No attendance action was sent.",
+        "device_location_unconfirmed": "RotaCloud did not confirm this device's location. No attendance action was sent. Use the RotaCloud terminal.",
         "terminal_inactive": "The configured RotaCloud terminal is inactive. Enable 'Activate configured terminal for HA' in the integration options, or open that terminal in RotaCloud.",
         "terminal_invalid": "The configured terminal ID does not identify an available RotaCloud terminal. Correct it in the integration options.",
         "photo_required": "This RotaCloud terminal requires a photo for this action. Use the RotaCloud terminal; the HA card does not capture photos.",
@@ -101,12 +104,12 @@ class Terminal:
             active = await self._active(person.id)
             shifts = tuple(self.shifts_for(device,person.id,int(self.wall()))) if active is None else ()
             token = secrets.token_urlsafe(32)
-            self.sessions[token] = Session(device,person,active,tuple(s.id for s in shifts),self.monotonic()+20)
-            return {"session":token,"name":person.first_name,**describe(active,int(self.wall())),
+            self.sessions[token] = Session(device,person,active,tuple(s.id for s in shifts),self.monotonic()+45)
+            return {"session":token,"name":person.first_name,"device_location_required":True,**describe(active,int(self.wall())),
                     "break_seconds_today":self.daily_breaks_for(person.id,active,int(self.wall())),
                     "shifts":[{"id":s.id,"start":s.start,"end":s.end} for s in shifts]}
 
-    async def act(self,device,token,action,shift_id=None):
+    async def act(self,device,token,action,shift_id=None,*,location=None):
         async with self.lock:
             session = self.sessions.get(token)
             if not session or session.device!=device or session.expires<=self.monotonic():
@@ -118,7 +121,11 @@ class Terminal:
             if action not in (("clock_in",) if session.active is None else session.active.allowed_actions):
                 raise TerminalError("Action not available.")
             try:
-                await self.client.prepare_terminal(action)
+                position = DeviceLocation.from_payload(location, self.wall())
+            except ValueError:
+                raise TerminalError("A fresh device location is required. Allow location access, reload the terminal card and enter your PIN again. No attendance action was sent.") from None
+            try:
+                await self.client.prepare_terminal(action, position)
             except ApiError as exc:
                 if exc.uncertain:
                     raise TerminalError("Terminal activation could not be confirmed. No attendance action was sent. Check the terminal in RotaCloud before trying again.") from None
@@ -139,6 +146,10 @@ class Terminal:
                     raise TerminalError("Shift selection changed or is required. Enter your PIN again.")
             elif shift_id is not None:
                 raise TerminalError("Unexpected shift selection.")
+            try:
+                position.check_fresh(self.wall())
+            except ValueError:
+                raise TerminalError("Device location expired before clocking. Enter your PIN again. No attendance action was sent.") from None
             try:
                 if action=="clock_in":
                     result = await self.client.clock_in(uid,shift_id)

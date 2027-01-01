@@ -11,7 +11,7 @@ from custom_components.rotacloud_attendance.const import CONF_CLOCKING, DOMAIN
 
 
 @pytest.fixture
-def api():
+def api(hass):
     now = int(datetime.now(timezone.utc).timestamp())
     state = {"now": now, "active": [], "completed": [], "calls": []}
 
@@ -31,12 +31,12 @@ def api():
         if path in ("/leave", "/availability"):
             return state.get(path[1:], []), {}
         if path == "/terminals/1":
-            return {"id": 1, "active": state.get("terminal_active", True)}, {}
+            return {"id": 1, "active": state.get("terminal_active", True), "device": "home-assistant-"+hass.config_entries.async_entries(DOMAIN)[0].entry_id, "location": {"lat":51.0,"lng":-1.0,"accuracy":10}}, {}
         if path == "/terminals_active":
             assert body["terminal"] == 1
             assert body["device"].startswith("home-assistant-")
             state["terminal_active"] = True
-            return {"id": 1, "active": True}, {}
+            return {"id": 1, "active": True, "location":body["location"]}, {}
         if path == "/users":
             return state.get("users", [{"id": 1, "first_name": "Alex", "last_name": "Example"}]), {}
         if path == "/shifts":
@@ -81,7 +81,13 @@ async def setup(hass, enabled=True, **options):
     return entry
 
 
+def location():
+    return {"lat":51.0,"lng":-1.0,"accuracy":10,"timestamp":datetime.now(timezone.utc).timestamp()}
+
+
 async def send(client, entry, command, **data):
+    if command == "act":
+        data.setdefault("password", location())
     await client.send_json_auto_id({"type": DOMAIN+"/terminal/"+command,
                                     "entry_id": entry.entry_id, **data})
     return await client.receive_json()
@@ -196,7 +202,7 @@ async def test_poll_waits_for_terminal_transaction(hass, hass_ws_client, api):
 
     with patch.object(entry.runtime_data.client, "clock_in", side_effect=delayed):
         await client.send_json_auto_id({"type": DOMAIN+"/terminal/act", "entry_id": entry.entry_id,
-                                        "token": person["token"], "action": "clock_in", "shift_id": 7})
+                                        "token": person["token"], "action": "clock_in", "shift_id": 7, "password":location()})
         await started.wait()
         count = len(api["calls"])
         poll = hass.async_create_task(entry.runtime_data.async_refresh())
@@ -416,3 +422,42 @@ async def test_rejection_stage_and_reason_reach_terminal_without_sensitive_logs(
     for private in ['1234',person['token'],'Fictional validation reason.']:
         assert private not in integration_logs
     assert '1234' not in caplog.text
+
+
+async def test_device_location_is_required_before_any_terminal_or_attendance_write(hass, hass_ws_client, api):
+    entry=await setup(hass)
+    client=await hass_ws_client(hass)
+    person=(await send(client,entry,'identify',password='1234'))['result']
+    assert person['device_location_required'] is True
+    api['calls'].clear()
+    result=await send(client,entry,'act',token=person['token'],action='clock_in',shift_id=7,password=None)
+    assert result['error']['code']=='invalid_format'
+    # A cached older card omits the new field altogether.
+    await client.send_json_auto_id({'type':DOMAIN+'/terminal/act','entry_id':entry.entry_id,
+                                   'token':person['token'],'action':'clock_in','shift_id':7})
+    result=await client.receive_json()
+    assert 'fresh device location' in result['error']['message']
+    assert not api['calls']
+
+
+async def test_real_device_position_reaches_terminal_launch_and_not_entities_or_debug_logs(hass,hass_ws_client,api,caplog):
+    import logging
+    entry=await setup(hass,activate_terminal=True)
+    api['terminal_active']=False
+    # HA captures its debug flag when the WebSocket connection is created.
+    caplog.set_level(logging.DEBUG,logger='homeassistant.components.websocket_api')
+    client=await hass_ws_client(hass)
+    person=(await send(client,entry,'identify',password='1234'))['result']
+    point={**location(),'lat':51.23456789,'lng':-1.98765432,'accuracy':17.123456}
+    with caplog.at_level(logging.DEBUG,logger='homeassistant.components.websocket_api'):
+        result=await send(client,entry,'act',token=person['token'],action='clock_in',shift_id=7,password=point)
+        await hass.async_block_till_done()
+    assert result['success'],result
+    launch=next(c for c in api['calls'] if c[1]=='/terminals_active')
+    assert launch[2]['location']=={k:point[k] for k in ('lat','lng','accuracy')}
+    assert any('Received' in record.message and '/terminal/act' in record.message for record in caplog.records)
+    for value in ('51.23456789','-1.98765432','17.123456'):
+        assert value not in caplog.text
+        assert value not in str(hass.states.async_all())
+        assert value not in str(result)
+    assert not entry.runtime_data.terminal.sessions
