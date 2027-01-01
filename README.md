@@ -22,6 +22,8 @@ See [pilot installation](docs/installation-pilot.md) and [0.4.0 terminal setup, 
 
 For current resource URLs, Dashboard/Terminal changes, break-warning configuration and API usage, see [v0.8.3 upgrade instructions](docs/release-notes-0.8.3.md). Both cards and the integration branding are packaged in the integration.
 
+If Marketplace shows a commit hash instead of a version, see [release version display and the next-update publishing fix](docs/marketplace-release-versions.md).
+
 ## Privacy and security
 Employee names and attendance are sensitive operational data. Only use the individual sensors in a trusted HA instance with authorised users. The integration excludes selected attributes from Recorder but not the state history itself; configure explicit Recorder exclusions before connecting real data. The live terminal requires a signed-in HA session and a valid employee PIN. Every signed-in HA user can also record full-day Sickness from the Today table after confirmation. Dashboard visibility is not an access control boundary. Keep API keys and PINs private. Clocking stays disabled until explicitly enabled. No production security certification is claimed.
 
