@@ -62,12 +62,14 @@ def describe(active, now):
 class Terminal:
     def __init__(self, client, eligible, shifts_for, on_change, *, monotonic=time.monotonic, wall=time.time,
                  scheduled_end_for=lambda active: active.scheduled_end,
-                 daily_breaks_for=lambda uid, active, now: active.break_seconds(now) if active else 0):
+                 daily_breaks_for=lambda uid, active, now: active.break_seconds(now) if active else 0,
+                 require_location=True):
         self.client = client
         self.eligible, self.shifts_for, self.on_change = eligible, shifts_for, on_change
         self.monotonic, self.wall = monotonic, wall
         self.scheduled_end_for = scheduled_end_for
         self.daily_breaks_for = daily_breaks_for
+        self.require_location = require_location
         self.sessions = {}
         self.attempts = deque()
         self.lock = asyncio.Lock()
@@ -105,7 +107,7 @@ class Terminal:
             shifts = tuple(self.shifts_for(device,person.id,int(self.wall()))) if active is None else ()
             token = secrets.token_urlsafe(32)
             self.sessions[token] = Session(device,person,active,tuple(s.id for s in shifts),self.monotonic()+45)
-            return {"session":token,"name":person.first_name,"device_location_required":True,**describe(active,int(self.wall())),
+            return {"session":token,"name":person.first_name,"device_location_required":self.require_location,**describe(active,int(self.wall())),
                     "break_seconds_today":self.daily_breaks_for(person.id,active,int(self.wall())),
                     "shifts":[{"id":s.id,"start":s.start,"end":s.end} for s in shifts]}
 
@@ -120,12 +122,16 @@ class Terminal:
                 raise TerminalError("Not authorised.")
             if action not in (("clock_in",) if session.active is None else session.active.allowed_actions):
                 raise TerminalError("Action not available.")
+            position = None
+            if self.require_location:
+                try:
+                    position = DeviceLocation.from_payload(location, self.wall())
+                except ValueError:
+                    raise TerminalError("A fresh device location is required. Allow location access, reload the terminal card and enter your PIN again. No attendance action was sent.") from None
+            # The server option decides whether GPS is required, never the caller.
+            # Ignore supplied coordinates entirely when location is disabled.
             try:
-                position = DeviceLocation.from_payload(location, self.wall())
-            except ValueError:
-                raise TerminalError("A fresh device location is required. Allow location access, reload the terminal card and enter your PIN again. No attendance action was sent.") from None
-            try:
-                await self.client.prepare_terminal(action, position)
+                await self.client.prepare_terminal(action, position, require_location=self.require_location)
             except ApiError as exc:
                 if exc.uncertain:
                     raise TerminalError("Terminal activation could not be confirmed. No attendance action was sent. Check the terminal in RotaCloud before trying again.") from None
@@ -146,10 +152,11 @@ class Terminal:
                     raise TerminalError("Shift selection changed or is required. Enter your PIN again.")
             elif shift_id is not None:
                 raise TerminalError("Unexpected shift selection.")
-            try:
-                position.check_fresh(self.wall())
-            except ValueError:
-                raise TerminalError("Device location expired before clocking. Enter your PIN again. No attendance action was sent.") from None
+            if position is not None:
+                try:
+                    position.check_fresh(self.wall())
+                except ValueError:
+                    raise TerminalError("Device location expired before clocking. Enter your PIN again. No attendance action was sent.") from None
             try:
                 if action=="clock_in":
                     result = await self.client.clock_in(uid,shift_id)

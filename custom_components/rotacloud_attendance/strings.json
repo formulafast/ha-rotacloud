@@ -3,14 +3,14 @@
     "step": {
       "user": {
         "title": "Connect RotaCloud",
-        "description": "Employee attendance is visible to authorised Home Assistant users. HA terminal clocking is optional and requires an administrator account.",
+        "description": "Employee attendance is visible to authorised Home Assistant users. HA terminal clocking is optional and is available to all signed-in HA users.",
         "data": {
           "api_key": "RotaCloud API key",
           "terminal_id": "RotaCloud terminal ID used for clocking",
           "poll_seconds": "Fallback refresh interval",
           "late_minutes": "Late grace period (minutes)",
           "leaving_minutes": "Leaving soon threshold (minutes)",
-          "enable_clocking": "Enable live HA terminal clocking (administrators only)",
+          "enable_clocking": "Enable live HA terminal clocking (all signed-in users)",
           "activate_terminal": "Activate configured terminal for HA",
           "clock_in_early_minutes": "Clock in early threshold (minutes)",
           "clock_in_early_color": "Clock in early pill colour",
@@ -29,7 +29,8 @@
           "break_adult_qualifying_hours": "Age 18+ \u00b7 Qualifying shift length \u2014 hours",
           "break_adult_qualifying_minutes": "Age 18+ \u00b7 Qualifying shift length \u2014 minutes",
           "break_adult_warning_hours": "Age 18+ \u00b7 Show warning after \u2014 hours",
-          "break_adult_warning_minutes": "Age 18+ \u00b7 Show warning after \u2014 minutes"
+          "break_adult_warning_minutes": "Age 18+ \u00b7 Show warning after \u2014 minutes",
+          "require_device_location": "Require device location for terminal actions"
         },
         "data_description": {
           "late_minutes": "Grace after scheduled start before an unclocked employee is marked Late. Does not change attendance or payroll.",
@@ -47,7 +48,8 @@
           "break_adult_qualifying_hours": "Actual work in the current clocking, excluding recorded breaks. Combine the hours and minutes fields.",
           "break_adult_qualifying_minutes": "Actual work in the current clocking, excluding recorded breaks. Combine the hours and minutes fields.",
           "break_adult_warning_hours": "Elapsed time since the current clock-in, including breaks. A warning appears only when the qualifying work time is also reached and the minimum break is not met.",
-          "break_adult_warning_minutes": "Elapsed time since the current clock-in, including breaks. A warning appears only when the qualifying work time is also reached and the minimum break is not met."
+          "break_adult_warning_minutes": "Elapsed time since the current clock-in, including breaks. A warning appears only when the qualifying work time is also reached and the minimum break is not met.",
+          "require_device_location": "Keep enabled when RotaCloud requires GPS. Turn off only after disabling the GPS requirement in RotaCloud. When off, HA does not request or send device location, and internal HTTP can be used. RotaCloud still enforces its remaining restrictions."
         }
       }
     },
@@ -67,7 +69,7 @@
           "poll_seconds": "Fallback refresh interval",
           "late_minutes": "Late grace period (minutes)",
           "leaving_minutes": "Leaving soon threshold (minutes)",
-          "enable_clocking": "Enable live HA terminal clocking (administrators only)",
+          "enable_clocking": "Enable live HA terminal clocking (all signed-in users)",
           "activate_terminal": "Activate configured terminal for HA",
           "clock_in_early_minutes": "Clock in early threshold (minutes)",
           "clock_in_early_color": "Clock in early pill colour",
@@ -87,7 +89,8 @@
           "break_adult_qualifying_hours": "Age 18+ \u00b7 Qualifying shift length \u2014 hours",
           "break_adult_qualifying_minutes": "Age 18+ \u00b7 Qualifying shift length \u2014 minutes",
           "break_adult_warning_hours": "Age 18+ \u00b7 Show warning after \u2014 hours",
-          "break_adult_warning_minutes": "Age 18+ \u00b7 Show warning after \u2014 minutes"
+          "break_adult_warning_minutes": "Age 18+ \u00b7 Show warning after \u2014 minutes",
+          "require_device_location": "Require device location for terminal actions"
         },
         "description": "Activating the configured terminal opens that terminal in RotaCloud when it is inactive. Use a dedicated terminal ID for HA. Timing pills appear only beyond their threshold.",
         "data_description": {
@@ -106,7 +109,8 @@
           "break_adult_qualifying_hours": "Actual work in the current clocking, excluding recorded breaks. Combine the hours and minutes fields.",
           "break_adult_qualifying_minutes": "Actual work in the current clocking, excluding recorded breaks. Combine the hours and minutes fields.",
           "break_adult_warning_hours": "Elapsed time since the current clock-in, including breaks. A warning appears only when the qualifying work time is also reached and the minimum break is not met.",
-          "break_adult_warning_minutes": "Elapsed time since the current clock-in, including breaks. A warning appears only when the qualifying work time is also reached and the minimum break is not met."
+          "break_adult_warning_minutes": "Elapsed time since the current clock-in, including breaks. A warning appears only when the qualifying work time is also reached and the minimum break is not met.",
+          "require_device_location": "Keep enabled when RotaCloud requires GPS. Turn off only after disabling the GPS requirement in RotaCloud. When off, HA does not request or send device location, and internal HTTP can be used. RotaCloud still enforces its remaining restrictions."
         }
       }
     }

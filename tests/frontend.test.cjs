@@ -608,3 +608,28 @@ test('an unanswered permission prompt has a bounded deadline and no attendance w
  await page.getByText(/Device location timed out/).waitFor();
  assert.equal(await page.evaluate(()=>calls.filter(c=>c.type.endsWith('/act')).length),0);
 });
+
+test('disabled GPS clocks all four actions over HTTP without calling any location API',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{
+  Object.defineProperty(window,'isSecureContext',{value:false,configurable:true});
+  Object.defineProperty(navigator,'geolocation',{configurable:true,value:{getCurrentPosition(){throw new Error('GPS must never be requested');}}});
+  const original=card._hass.callWS;
+  card.hass={...card._hass,callWS:async msg=>{
+   const result=await original(msg);
+   if(msg.type.endsWith('/identify'))result.device_location_required=false;
+   return result;
+  }};
+ });
+ for(const action of ['CLOCK IN','START BREAK','END BREAK','CLOCK OUT']){
+  await pin(page);await page.getByRole('heading',{name:'Hello, Alex'}).waitFor();
+  await page.getByRole('button',{name:action,exact:true}).click();
+  await page.getByRole('button',{name:'Done',exact:true}).waitFor();
+  const msg=await page.evaluate(()=>calls.at(-1));
+  assert.equal(Object.hasOwn(msg,'password'),false);
+  assert.equal(await page.getByText('Getting device location…',{exact:true}).count(),0);
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+ }
+ assert.equal(await page.evaluate(()=>geoCalls.length),0);
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.type.endsWith('/act')).length),4);
+});

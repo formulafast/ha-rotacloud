@@ -1,0 +1,74 @@
+name: Prepare versioned release draft
+on:
+  workflow_dispatch:
+    inputs:
+      description:
+        description: 'Short release title (the manifest version is added automatically)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Testing release only (users must opt in or select it explicitly)'
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: write
+concurrency:
+  group: prepare-versioned-release
+  cancel-in-progress: false
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Validate and derive release metadata from checked-out main
+        id: metadata
+        run: |
+          python scripts/check_release.py
+          python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          version = json.loads(Path('custom_components/rotacloud_attendance/manifest.json').read_text())['version']
+          notes = Path(f'docs/release-notes-{version}.md')
+          if not notes.is_file():
+              raise SystemExit(f'Missing release notes: {notes}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'tag=v{version}\nnotes={notes}\n')
+              output.write('commit='+subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()+'\n')
+          PY
+      - name: Create reviewable draft, without publishing or changing existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.metadata.outputs.tag }}
+          TARGET: ${{ steps.metadata.outputs.commit }}
+          NOTES: ${{ steps.metadata.outputs.notes }}
+          DESCRIPTION: ${{ inputs.description }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          python - <<'PY'
+          import os, subprocess
+          tag = os.environ['TAG']
+          # A successful lookup means a draft or release already exists. Never
+          # edit it. Other lookup failures still fail safely at gh release create.
+          existing = subprocess.run(['gh', 'release', 'view', tag], capture_output=True)
+          if existing.returncode == 0:
+              raise SystemExit(f'{tag} already exists. Bump the integration version for the next update; existing releases are left unchanged.')
+          existing_tag = subprocess.run(['gh', 'api', f'repos/{os.environ["GH_REPO"]}/git/ref/tags/{tag}'], capture_output=True)
+          if existing_tag.returncode == 0:
+              raise SystemExit(f'Tag {tag} already exists. Use a new version; existing tags are left unchanged.')
+          description = os.environ['DESCRIPTION'].strip()
+          if not description or any(c in description for c in '\r\n'):
+              raise SystemExit('Use a non-empty, single-line release description.')
+          command = ['gh', 'release', 'create', tag, '--draft', '--target', os.environ['TARGET'],
+                     '--title', f'{tag} — {description}', '--notes-file', os.environ['NOTES']]
+          if os.environ['PRERELEASE'] == 'true':
+              command.append('--prerelease')
+          subprocess.run(command, check=True)
+          PY

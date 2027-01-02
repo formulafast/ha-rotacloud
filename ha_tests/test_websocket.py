@@ -36,7 +36,7 @@ def api(hass):
             assert body["terminal"] == 1
             assert body["device"].startswith("home-assistant-")
             state["terminal_active"] = True
-            return {"id": 1, "active": True, "location":body["location"]}, {}
+            return {"id": 1, "active": True, "location":body.get("location")}, {}
         if path == "/users":
             return state.get("users", [{"id": 1, "first_name": "Alex", "last_name": "Example"}]), {}
         if path == "/shifts":
@@ -461,3 +461,53 @@ async def test_real_device_position_reaches_terminal_launch_and_not_entities_or_
         assert value not in str(hass.states.async_all())
         assert value not in str(result)
     assert not entry.runtime_data.terminal.sessions
+
+
+async def test_no_gps_clocking_flow_uses_server_option_for_every_signed_in_user(hass,hass_ws_client,hass_read_only_access_token,api):
+    entry=await setup(hass,require_device_location=False,activate_terminal=True)
+    api['terminal_active']=False
+    client=await hass_ws_client(hass,access_token=hass_read_only_access_token)
+    for action in ('clock_in','start_break','end_break','clock_out'):
+        person=(await send(client,entry,'identify',password='1234'))['result']
+        assert person['device_location_required'] is False
+        payload={'type':DOMAIN+'/terminal/act','entry_id':entry.entry_id,'token':person['token'],'action':action}
+        if action=='clock_in':payload['shift_id']=7
+        # Simulates a browser on HTTP: no coordinates are available or sent.
+        await client.send_json_auto_id(payload)
+        result=await client.receive_json()
+        assert result['success'],result
+        await hass.async_block_till_done()
+    launches=[c for c in api['calls'] if c[1]=='/terminals_active']
+    assert len(launches)==1
+    assert 'location' not in launches[0][2]
+    assert entry.runtime_data.data[1].status=='gone'
+
+
+async def test_location_option_saves_reloads_and_keeps_existing_default(hass,hass_ws_client,api):
+    entry=await setup(hass)
+    assert entry.runtime_data.terminal.require_location is True
+    client=await hass_ws_client(hass)
+    old=(await send(client,entry,'identify',password='1234'))['result']
+    form=await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(form['flow_id'],{
+        'terminal_id':1,'poll_seconds':'86400','late_minutes':0,'leaving_minutes':15,
+        'enable_clocking':True,'activate_terminal':False,'require_device_location':False,
+    })
+    await hass.async_block_till_done()
+    assert entry.options['require_device_location'] is False
+    assert entry.runtime_data.terminal.require_location is False
+    result=await send(client,entry,'act',token=old['token'],action='clock_in',shift_id=7)
+    assert not result['success']
+    fresh=(await send(client,entry,'identify',password='1234'))['result']
+    assert fresh['device_location_required'] is False
+
+
+async def test_no_gps_does_not_suppress_rotacloud_restriction_rejections(hass,hass_ws_client,api):
+    entry=await setup(hass,require_device_location=False)
+    client=await hass_ws_client(hass)
+    person=(await send(client,entry,'identify',password='1234'))['result']
+    with patch.object(entry.runtime_data.client,'clock_in',new=AsyncMock(side_effect=ApiError(422,detail='GPS is still required in RotaCloud.'))) as clock:
+        result=await send(client,entry,'act',token=person['token'],action='clock_in',shift_id=7)
+    assert not result['success']
+    assert 'GPS is still required' in result['error']['message']
+    clock.assert_awaited_once()

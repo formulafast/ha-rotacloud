@@ -161,3 +161,14 @@ async def test_here_count_includes_break_and_leaving_and_exports_running_version
     assert counts['break'].state=='1' and counts['leaving'].state=='1'
     assert counts['present'].attributes['integration_version']==VERSION
     assert all('staff_key' in x.attributes for x in hass.states.async_all() if x.attributes.get('rotacloud_kind')=='staff')
+
+
+async def test_new_entry_can_explicitly_disable_gps(hass,fake_api):
+    result=await hass.config_entries.flow.async_init(DOMAIN,context={'source':'user'})
+    result=await hass.config_entries.flow.async_configure(result['flow_id'],{
+        **DATA,**OPTIONS,'poll_seconds':'86400','require_device_location':False,
+    })
+    assert result['type']==FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert result['result'].options['require_device_location'] is False
+    assert result['result'].runtime_data.terminal.require_location is False

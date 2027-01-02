@@ -4,7 +4,7 @@ from homeassistant import config_entries
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import selector
 from .api import ApiError, Client
-from .const import (DOMAIN, CONF_TERMINAL, CONF_POLL, CONF_LATE, CONF_LEAVING, CONF_CLOCKING, CONF_ACTIVATE_TERMINAL,
+from .const import (DOMAIN, CONF_TERMINAL, CONF_POLL, CONF_LATE, CONF_LEAVING, CONF_CLOCKING, CONF_ACTIVATE_TERMINAL, CONF_DEVICE_LOCATION,
                     DEFAULT_POLL, DEFAULT_LATE, DEFAULT_LEAVING, TIMING_KINDS, timing_options)
 
 POLL_CHOICES = {
@@ -33,6 +33,7 @@ def settings(values):
         vol.Required(CONF_LEAVING, default=values.get(CONF_LEAVING, DEFAULT_LEAVING)): number_box(120),
         vol.Optional(CONF_CLOCKING, default=values.get(CONF_CLOCKING, False)): bool,
         vol.Optional(CONF_ACTIVATE_TERMINAL, default=values.get(CONF_ACTIVATE_TERMINAL, False)): bool,
+        vol.Optional(CONF_DEVICE_LOCATION, default=values.get(CONF_DEVICE_LOCATION, True)): bool,
     }
     for kind, defaults in timing_options(values).items():
         result[vol.Optional(kind + "_minutes", default=defaults["minutes"])] = number_box(120)
@@ -75,6 +76,7 @@ class RotaCloudConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                              CONF_LEAVING: user_input[CONF_LEAVING],
                              CONF_CLOCKING: user_input.get(CONF_CLOCKING, False),
                              CONF_ACTIVATE_TERMINAL: user_input.get(CONF_ACTIVATE_TERMINAL, False),
+                             CONF_DEVICE_LOCATION: user_input.get(CONF_DEVICE_LOCATION, True),
                              **{k: v for k, v in user_input.items() if k.startswith("break_") or any(k.startswith(kind + "_") for kind in TIMING_KINDS)}})
         return self.async_show_form(step_id="user", errors=errors, data_schema=vol.Schema({
             vol.Required("api_key"): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
