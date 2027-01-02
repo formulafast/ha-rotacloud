@@ -15,9 +15,9 @@ HA displays a release **tag**, such as `v0.8.4`, in the version fields. The desc
 3. Generate the title as `vX.Y.Z — Description`.
 4. Create a **draft**, with regular release as the default and pre-release as an explicit testing choice. Nothing is published automatically. Existing releases are never edited.
 
-For the next normal update, provisionally **v0.8.4**, update the manifest, runtime constant, card import keys/mirror and release notes together. Merge the update after tests and any required genuine-use acceptance of terminal location support. Run the action with a suitable description, review its target/notes and then publish as a **regular release**. Keep testing builds as pre-releases; users testing those must opt in or select the tag explicitly.
+This fix is bundled with **v0.8.4**. The manifest, runtime constant, card import keys/mirror and release notes are updated together. Merge the update after tests and any required genuine-use acceptance of terminal location support. Run the action with a suitable description, review its target/notes and then publish as a **regular release**. Keep testing builds as pre-releases; users testing those must opt in or select the tag explicitly.
 
-This preparation does not bump the running version, publish v0.8.4, promote v0.8.3, rename old tags, or change HA. Bundle it with the next update.
+Preparing the update does not publish v0.8.4, promote v0.8.3, rename old tags, or change HA. Publish and explicitly install the tagged release to complete the version-display fix.
 
 ## One-time switch in HA after the next release
 

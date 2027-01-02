@@ -10,7 +10,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .api import ApiError
 from .const import (CONF_POLL, CONF_LATE, CONF_LEAVING, DEFAULT_POLL, DEFAULT_LATE,
-                    DEFAULT_LEAVING, REFRESH_EVENT)
+                    DEFAULT_LEAVING, REFRESH_EVENT, CONF_DEVICE_LOCATION)
 from .roster import RosterClient
 from .snapshot import day_bounds, snapshot
 from .planning import Window, leave_windows
@@ -48,7 +48,8 @@ class AttendanceCoordinator(DataUpdateCoordinator):
         self._sickness_receipts = {}
         self.io_lock = asyncio.Lock()
         self.terminal = Terminal(client, self._eligible, self._shifts_for, self._terminal_changed,
-                                 scheduled_end_for=self._scheduled_end, daily_breaks_for=self._daily_breaks)
+                                 scheduled_end_for=self._scheduled_end, daily_breaks_for=self._daily_breaks,
+                                 require_location=entry.options.get(CONF_DEVICE_LOCATION, True))
         # Polls and terminal read/check/write sequences must not race each other.
         self.terminal.lock = self.io_lock
 

@@ -1,4 +1,4 @@
-import {subscribeTick,defaultEntry,editorFor,registerCard} from './staff-shared.js?v=0.8.3';
+import {subscribeTick,defaultEntry,editorFor,registerCard} from './staff-shared.js?v=0.8.4';
 // Live HA terminal. All attendance decisions and PIN checks run on the server.
 class FFStaffTerminal extends HTMLElement {
   constructor() {
@@ -147,21 +147,23 @@ class FFStaffTerminal extends HTMLElement {
   async act(action) {
     if (this.busy || !this.person || !this.person.actions.includes(action)) return;
     if (action === "clock_in" && this.person.shifts.length && this.shift == null) return;
-    if (this.person.device_location_required !== true) { this.reset("Update the integration, restart Home Assistant and reload this page before clocking."); return; }
+    if (typeof this.person.device_location_required !== "boolean") { this.reset("Update the integration, restart Home Assistant and reload this page before clocking."); return; }
     const generation = this.generation;
     const data = {token: this.person.token, action};
     if (action === "clock_in" && this.shift != null) data.shift_id = this.shift;
     this.busy = true;
     clearTimeout(this.timeout);
-    this.locating = true;
+    this.locating = this.person.device_location_required;
     this.render();
     try {
-      const position = await this.deviceLocation();
-      if (generation !== this.generation || !this.isConnected) return;
-      this.locating = false;
-      this.render();
-      // HA redacts this transport field in its protocol logs; no PIN is sent on act.
-      data.password = position;
+      if (this.locating) {
+        const position = await this.deviceLocation();
+        if (generation !== this.generation || !this.isConnected) return;
+        this.locating = false;
+        this.render();
+        // HA redacts this transport field in its protocol logs; no PIN is sent on act.
+        data.password = position;
+      }
       const result = await this.request("act", data, true);
       if (generation !== this.generation || !this.isConnected) return;
       this.result = result;

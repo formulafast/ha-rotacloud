@@ -48,13 +48,13 @@ class Client:
         self._activate_terminal = activate_terminal
         self._device_id = device_id
 
-    async def prepare_terminal(self, action, location=None):
+    async def prepare_terminal(self, action, location=None, *, require_location=True):
         """Validate terminal configuration before touching employee attendance.
 
         Initial activation needs the explicit integration option. Refresh the
         actual position of an active terminal without changing its ID or photo policy.
         """
-        if not isinstance(location, DeviceLocation):
+        if require_location and not isinstance(location, DeviceLocation):
             raise ApiError(400, reason='device_location_required')
         info, _ = await self._request('GET', f'/terminals/{self._terminal}')
         if not isinstance(info, dict) or info.get('id') != self._terminal or info.get('deleted'):
@@ -62,20 +62,22 @@ class Client:
         photo_field = 'require_photo_breaks' if action in ('start_break', 'end_break') else 'require_photo'
         if info.get(photo_field):
             raise ApiError(400, reason='photo_required')
-        if (info.get('active') is True and info.get('device') == self._device_id
-                and location.matches(info.get('location'))):
+        if (info.get('active') is True and (not require_location or
+                (info.get('device') == self._device_id and location.matches(info.get('location'))))):
             return
         if info.get('active') is not True and not self._activate_terminal:
             raise ApiError(400, reason='terminal_inactive')
         # Launch only the configured terminal. A rejected/uncertain launch is
         # never followed by an attendance write or an automatic POST retry.
-        launched, _ = await self._request('POST', '/terminals_active',
-            body={'terminal': self._terminal, 'device': self._device_id, 'location': location.payload()})
+        body = {'terminal': self._terminal, 'device': self._device_id}
+        if require_location:
+            body['location'] = location.payload()
+        launched, _ = await self._request('POST', '/terminals_active', body=body)
         if not isinstance(launched, dict) or launched.get('id') != self._terminal or launched.get('active') is not True:
             raise ApiError(None, uncertain=True)
         if launched.get(photo_field):
             raise ApiError(400, reason='photo_required')
-        if not location.matches(launched.get('location')):
+        if require_location and not location.matches(launched.get('location')):
             raise ApiError(400, reason='device_location_unconfirmed')
 
     async def _request(self, method: str, path: str, *, body: dict | None = None, params: dict | None = None) -> tuple[Any, dict]:

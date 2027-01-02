@@ -73,7 +73,7 @@ class LocationPreflightTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_position_expires_during_preflight(self):
         terminal,client,token=await self.make_terminal()
-        async def expire(*_): terminal.wall=lambda:361
+        async def expire(*_, **kwargs): terminal.wall=lambda:361
         client.prepare_terminal.side_effect=expire
         with self.assertRaisesRegex(TerminalError,'location expired'):
             await terminal.act('device',token,'clock_in',location=POINT)
@@ -85,3 +85,45 @@ class LocationPreflightTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(TerminalError,'current location'):
             await terminal.act('device',token,'clock_in',location=POINT)
         client.clock_in.assert_awaited_once()
+
+class OptionalLocationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_gps_active_terminal_needs_no_launch_or_location(self):
+        client=Client(MagicMock(),'fictional',7)
+        client._request=AsyncMock(return_value=({'id':7,'active':True,'location':None},{}))
+        await client.prepare_terminal('clock_out', require_location=False)
+        client._request.assert_awaited_once_with('GET','/terminals/7')
+
+    async def test_no_gps_activation_omits_coordinates_even_if_supplied(self):
+        client=Client(MagicMock(),'fictional',7,activate_terminal=True)
+        client._request=AsyncMock(side_effect=[({'id':7,'active':False},{}),({'id':7,'active':True},{})])
+        await client.prepare_terminal('start_break',DeviceLocation.from_payload(POINT,300),require_location=False)
+        client._request.assert_awaited_with('POST','/terminals_active',body={'terminal':7,'device':'home-assistant'})
+
+    async def test_no_gps_still_preserves_terminal_activation_and_photo_policy(self):
+        for terminal, reason in (({'id':7,'active':False},'terminal_inactive'),
+                                  ({'id':7,'active':True,'require_photo':True},'photo_required')):
+            client=Client(MagicMock(),'fictional',7)
+            client._request=AsyncMock(return_value=(terminal,{}))
+            with self.assertRaises(ApiError) as error:
+                await client.prepare_terminal('clock_out',require_location=False)
+            self.assertEqual(error.exception.reason,reason)
+            self.assertEqual(client._request.await_count,1)
+
+    async def test_disabled_policy_discards_location_and_returns_capability(self):
+        client=AsyncMock()
+        client.identify.return_value=Employee(1,'Alex','Example')
+        client.clocked_in.return_value=[]
+        client.clock_in.return_value=Attendance(1,300,None,())
+        terminal=Terminal(client,lambda *_:True,lambda *_:(),AsyncMock(),wall=lambda:300,require_location=False)
+        person=await terminal.identify('device','1234')
+        self.assertFalse(person['device_location_required'])
+        await terminal.act('device',person['session'],'clock_in',location={'invalid':'discarded'})
+        client.prepare_terminal.assert_awaited_once_with('clock_in',None,require_location=False)
+        client.clock_in.assert_awaited_once()
+
+    async def test_required_policy_is_not_silently_disabled_on_remote_rejection(self):
+        client=Client(MagicMock(),'fictional',7)
+        client._request=AsyncMock(side_effect=ApiError(422,detail='GPS required.'))
+        with self.assertRaises(ApiError):
+            await client.prepare_terminal('clock_in',DeviceLocation.from_payload(POINT,300))
+        self.assertEqual(client._request.await_count,1)
