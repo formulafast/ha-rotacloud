@@ -29,7 +29,7 @@ Employee names and attendance are sensitive operational data. Only use the indiv
 
 ## Tests
 Offline: `python -m pip install -r requirements-dev.txt` then `python -m unittest discover -s tests -v`.
-Isolated HA: Python 3.14, `python -m pip install pytest-homeassistant==2026.11.3` then `python -m pytest -v ha_tests`.
+Isolated HA: Python 3.14, `python -m pip install pytest-homeassistant==2026.11.3` then `python -c 'import homeassistant; import pytest; raise SystemExit(pytest.main(["-v", "ha_tests"]))'`.
 Browser: `npm ci`, `npx playwright install chromium`, then `npm test` (optional `CHROMIUM_PATH` for an existing browser). All responses are fictional. See GitHub Actions for results. Live API compatibility, upstream terminal permissions and operational acceptance remain to be verified.
 
 References: https://www.home-assistant.io/docs/ ; https://www.home-assistant.io/integrations/marketplace/ ; https://rotacloud-api-docs.netlify.app/
